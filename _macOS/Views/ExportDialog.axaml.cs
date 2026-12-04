@@ -45,10 +45,16 @@ public partial class ExportDialog : Window
 
     public ObservableCollection<ExportSeriesOption> SeriesOptions { get; }
 
+    // Getter + liaison TwoWay (et non le setter seul en OneWayToSource comme côté WPF) : la case
+    // démarre cochée en lisant cette valeur, sans dépendre d'une affectation locale de IsChecked
+    // qui, en Avalonia, peut remplacer la liaison au lieu de la pousser vers la source.
+    private bool _selectAllChecked = true;
     public bool SelectAllChecked
     {
+        get => _selectAllChecked;
         set
         {
+            _selectAllChecked = value;
             foreach (var series in SeriesOptions)
                 series.IsChecked = value;
         }
@@ -60,6 +66,9 @@ public partial class ExportDialog : Window
         .Select(set => set.SetId)
         .ToHashSet();
 
+    // Requis par le chargeur XAML Avalonia (sinon warning AVLN3001) ; l'app passe par le constructeur ci-dessous.
+    public ExportDialog() : this([]) { }
+
     public ExportDialog(IEnumerable<SeriesViewModel> allSeries)
     {
         InitializeComponent();
@@ -67,10 +76,6 @@ public partial class ExportDialog : Window
             allSeries.Where(s => s.IsRealSeriesGroup).Select(s =>
                 new ExportSeriesOption(s.SeriesName, s.Sets.Select(set => new ExportSetOption(set.SetId, set.Name)))));
         DataContext = this;
-
-        // OneWayToSource ne pousse pas de valeur initiale depuis la source — sans ça la case
-        // démarrerait décochée malgré SeriesOptions tout cochés par défaut.
-        CbSelectAll.IsChecked = true;
     }
 
     private void Export_Click(object? sender, RoutedEventArgs e)

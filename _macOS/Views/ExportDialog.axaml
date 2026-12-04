@@ -70,7 +70,7 @@
                       FontWeight="Bold"
                       Foreground="#e0e0e0" FontSize="12"
                       Margin="0,0,0,8" Cursor="Hand"
-                      IsChecked="{Binding SelectAllChecked, Mode=OneWayToSource}"/>
+                      IsChecked="{Binding SelectAllChecked, Mode=TwoWay}"/>
         </StackPanel>
 
         <ScrollViewer Grid.Row="2" Margin="0,0,0,12">
