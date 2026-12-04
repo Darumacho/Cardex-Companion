@@ -5,6 +5,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Platform.Storage;
+using Cardex.ViewModels;
 using Cardex.Views;
 
 namespace Cardex.Platform;
@@ -135,11 +136,12 @@ public static class Dialogs
         return await dlg.ShowDialog<bool>(owner) ? (dlg.DeckName, dlg.DeckText) : null;
     }
 
-    // Dialogue d'export CSV : (périmètre, format), ou null si annulé.
-    public static async Task<(ExportMode Mode, ExportFormat Format)?> ExportOptionsAsync()
+    // Dialogue d'export CSV : (périmètre, format, sets inclus), ou null si annulé.
+    public static async Task<(ExportMode Mode, ExportFormat Format, HashSet<string> SetIds)?> ExportOptionsAsync(
+        IEnumerable<SeriesViewModel> allSeries)
     {
         if (MainWindow is not { } owner) return null;
-        var dlg = new ExportDialog();
-        return await dlg.ShowDialog<bool>(owner) ? (dlg.SelectedMode, dlg.SelectedFormat) : null;
+        var dlg = new ExportDialog(allSeries);
+        return await dlg.ShowDialog<bool>(owner) ? (dlg.SelectedMode, dlg.SelectedFormat, dlg.SelectedSetIds) : null;
     }
 }

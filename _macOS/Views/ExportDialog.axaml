@@ -1,61 +1,106 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="clr-namespace:Cardex.Views"
         x:Class="Cardex.Views.ExportDialog"
+        x:DataType="views:ExportDialog"
         Title="Export CSV"
-        Width="320" SizeToContent="Height"
+        Width="360" Height="620"
         WindowStartupLocation="CenterOwner"
-        CanResize="False"
+        CanResize="True"
         Background="#1a1a2e"
         Foreground="#e0e0e0">
 
     <!-- Portage de Views/ExportDialog.xaml (WPF) -->
-    <StackPanel Margin="24,20,24,16">
+    <Grid Margin="24,20,24,16" RowDefinitions="Auto,Auto,*,Auto">
 
-        <!-- Plage de données -->
-        <TextBlock Text="What do you want to export?"
-                   Foreground="#8888aa" FontSize="12"
-                   Margin="0,0,0,12"/>
+        <StackPanel Grid.Row="0">
+            <!-- Plage de données -->
+            <TextBlock Text="What do you want to export?"
+                       Foreground="#8888aa" FontSize="12"
+                       Margin="0,0,0,12"/>
 
-        <RadioButton x:Name="RbCollection" Content="My Collection"
-                     GroupName="ContentGroup"
-                     IsChecked="True" Foreground="#e0e0e0" FontSize="12"
-                     Margin="0,0,0,8" Cursor="Hand"/>
-        <RadioButton x:Name="RbWants" Content="Wants"
-                     GroupName="ContentGroup"
-                     Foreground="#e0e0e0" FontSize="12"
-                     Margin="0,0,0,8" Cursor="Hand"/>
-        <RadioButton x:Name="RbDuplicates" Content="Duplicates"
-                     GroupName="ContentGroup"
-                     Foreground="#e0e0e0" FontSize="12"
-                     Margin="0,0,0,8" Cursor="Hand"/>
-        <RadioButton x:Name="RbMissing" Content="Missing"
-                     GroupName="ContentGroup"
-                     Foreground="#e0e0e0" FontSize="12"
-                     Margin="0,0,0,16" Cursor="Hand"/>
+            <RadioButton x:Name="RbCollection" Content="My Collection"
+                         GroupName="ContentGroup"
+                         IsChecked="True" Foreground="#e0e0e0" FontSize="12"
+                         Margin="0,0,0,8" Cursor="Hand"/>
+            <RadioButton x:Name="RbWants" Content="Wants"
+                         GroupName="ContentGroup"
+                         Foreground="#e0e0e0" FontSize="12"
+                         Margin="0,0,0,8" Cursor="Hand"/>
+            <RadioButton x:Name="RbDuplicates" Content="Duplicates"
+                         GroupName="ContentGroup"
+                         Foreground="#e0e0e0" FontSize="12"
+                         Margin="0,0,0,8" Cursor="Hand"/>
+            <RadioButton x:Name="RbMissing" Content="Missing"
+                         GroupName="ContentGroup"
+                         Foreground="#e0e0e0" FontSize="12"
+                         Margin="0,0,0,16" Cursor="Hand"/>
 
-        <!-- Séparateur -->
-        <Rectangle Height="1" Fill="#0f3460" Margin="0,0,0,16"/>
+            <!-- Séparateur -->
+            <Rectangle Height="1" Fill="#0f3460" Margin="0,0,0,16"/>
 
-        <!-- Format -->
-        <TextBlock Text="Export format"
-                   Foreground="#8888aa" FontSize="12"
-                   Margin="0,0,0,12"/>
+            <!-- Format -->
+            <TextBlock Text="Export format"
+                       Foreground="#8888aa" FontSize="12"
+                       Margin="0,0,0,12"/>
 
-        <RadioButton x:Name="RbNormal" Content="Normal  (full data)"
-                     GroupName="FormatGroup"
-                     IsChecked="True" Foreground="#e0e0e0" FontSize="12"
-                     Margin="0,0,0,8" Cursor="Hand"/>
-        <RadioButton x:Name="RbCardmarket" Content="Cardmarket  (wantlist import)"
-                     GroupName="FormatGroup"
-                     Foreground="#e0e0e0" FontSize="12"
-                     Margin="0,0,0,8" Cursor="Hand"/>
-        <RadioButton x:Name="RbTcgPlayer" Content="TCGPlayer  (wishlist import)"
-                     GroupName="FormatGroup"
-                     Foreground="#e0e0e0" FontSize="12"
-                     Margin="0,0,0,20" Cursor="Hand"/>
+            <RadioButton x:Name="RbNormal" Content="Normal  (full data)"
+                         GroupName="FormatGroup"
+                         IsChecked="True" Foreground="#e0e0e0" FontSize="12"
+                         Margin="0,0,0,8" Cursor="Hand"/>
+            <RadioButton x:Name="RbCardmarket" Content="Cardmarket  (wantlist import)"
+                         GroupName="FormatGroup"
+                         Foreground="#e0e0e0" FontSize="12"
+                         Margin="0,0,0,8" Cursor="Hand"/>
+            <RadioButton x:Name="RbTcgPlayer" Content="TCGPlayer  (wishlist import)"
+                         GroupName="FormatGroup"
+                         Foreground="#e0e0e0" FontSize="12"
+                         Margin="0,0,0,16" Cursor="Hand"/>
+
+            <!-- Séparateur -->
+            <Rectangle Height="1" Fill="#0f3460" Margin="0,0,0,12"/>
+        </StackPanel>
+
+        <!-- Sets à inclure -->
+        <StackPanel Grid.Row="1">
+            <TextBlock Text="Sets to include"
+                       Foreground="#8888aa" FontSize="12"
+                       Margin="0,0,0,8"/>
+            <CheckBox x:Name="CbSelectAll" Content="Select All"
+                      FontWeight="Bold"
+                      Foreground="#e0e0e0" FontSize="12"
+                      Margin="0,0,0,8" Cursor="Hand"
+                      IsChecked="{Binding SelectAllChecked, Mode=OneWayToSource}"/>
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="2" Margin="0,0,0,12">
+            <ItemsControl ItemsSource="{Binding SeriesOptions}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="views:ExportSeriesOption">
+                        <StackPanel Margin="0,0,0,8">
+                            <CheckBox Content="{Binding Name}"
+                                      IsChecked="{Binding IsChecked}"
+                                      FontWeight="SemiBold"
+                                      Foreground="#e0e0e0" FontSize="12"
+                                      Cursor="Hand"/>
+                            <ItemsControl ItemsSource="{Binding Sets}" Margin="20,2,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="views:ExportSetOption">
+                                        <CheckBox Content="{Binding Name}"
+                                                  IsChecked="{Binding IsChecked}"
+                                                  Foreground="#e0e0e0" FontSize="11"
+                                                  Margin="0,2,0,0" Cursor="Hand"/>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
 
         <!-- Boutons -->
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right">
             <Button Content="Cancel" Width="80" Height="30"
                     Margin="0,0,8,0" IsCancel="True"
                     Theme="{StaticResource DialogButtonStyle}"
@@ -67,5 +112,5 @@
                     Background="#27ae60"
                     Click="Export_Click"/>
         </StackPanel>
-    </StackPanel>
+    </Grid>
 </Window>

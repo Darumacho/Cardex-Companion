@@ -2073,6 +2073,16 @@ public partial class MainViewModel : ObservableObject
             await _db.WantedCards.ExecuteDeleteAsync();
             await _db.FavoriteSets.ExecuteDeleteAsync();
 
+            // ExecuteDeleteAsync contourne le change tracker (DELETE direct en SQL) — toute entité
+            // déjà suivie sur ces mêmes clés (ex: la collection parcourue avant de cliquer Restore)
+            // reste "trackée" alors que la ligne n'existe plus en base. Le AddRange qui suit
+            // créerait un conflit de clé sur ces entités fantômes (exception EF "already being
+            // tracked"), survenant avant SaveChangesAsync — table vidée mais rien réinséré, d'où le
+            // reset complet observé. Même bug déjà rencontré et corrigé dans
+            // CollectionSyncService.ApplyCollectionJsonAsync ; le correctif n'avait pas été reporté
+            // ici.
+            _db.ChangeTracker.Clear();
+
             if (backup.OwnedCards?.Count > 0)
                 _db.OwnedCards.AddRange(backup.OwnedCards.Select(o =>
                     new OwnedCard { CardId = o.CardId, SetId = o.SetId, Quantity = o.Quantity }));
@@ -2448,11 +2458,12 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task ExportCsvAsync()
     {
-        var exportDlg = new Views.ExportDialog { Owner = Application.Current.MainWindow };
+        var exportDlg = new Views.ExportDialog(Series) { Owner = Application.Current.MainWindow };
         if (exportDlg.ShowDialog() != true) return;
 
-        var mode   = exportDlg.SelectedMode;
-        var format = exportDlg.SelectedFormat;
+        var mode        = exportDlg.SelectedMode;
+        var format      = exportDlg.SelectedFormat;
+        var setIdFilter = exportDlg.SelectedSetIds;
 
         var saveDlg = new Microsoft.Win32.SaveFileDialog
         {
@@ -2462,8 +2473,23 @@ public partial class MainViewModel : ObservableObject
         };
         if (saveDlg.ShowDialog() != true) return;
 
-        var count = await WriteCsvAsync(saveDlg.FileName, mode, format);
-        StatusText = $"Exported {count} card(s)";
+        try
+        {
+            var count = await WriteCsvAsync(saveDlg.FileName, mode, format, setIdFilter);
+            StatusText = $"Exported {count} card(s)";
+        }
+        catch (IOException)
+        {
+            // Cas fréquent : le fichier CSV ciblé est déjà ouvert dans Excel (ou un autre
+            // programme qui le verrouille) — StreamWriter échoue à l'ouverture en écriture. Sans ce
+            // catch, l'exception remontait non gérée et faisait planter toute l'app plutôt que
+            // d'afficher un message compréhensible.
+            StatusText = "Export failed — the file may be open in another program (e.g. Excel). Close it and try again.";
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Export failed — {ex.Message}";
+        }
     }
 
     private static string CsvFileName(Views.ExportMode mode, Views.ExportFormat format)
@@ -2479,26 +2505,28 @@ public partial class MainViewModel : ObservableObject
         return $"cardex_{m}{f}.csv";
     }
 
-    private async Task<int> WriteCsvAsync(string path, Views.ExportMode mode, Views.ExportFormat format)
+    private async Task<int> WriteCsvAsync(string path, Views.ExportMode mode, Views.ExportFormat format, HashSet<string> setIdFilter)
     {
-        List<string> cardIds;
+        Dictionary<string, CachedCard> cards;
         Dictionary<string, int> qtyMap;
 
         if (mode == Views.ExportMode.Wants)
         {
             var wanted = await _db.WantedCards.ToListAsync();
             if (wanted.Count == 0) return 0;
-            cardIds = wanted.Select(w => w.CardId).ToList();
+            var cardIds = wanted.Select(w => w.CardId).ToList();
             var ownedQty = await _db.OwnedCards.Where(o => cardIds.Contains(o.CardId))
                 .ToDictionaryAsync(o => o.CardId, o => o.Quantity);
             qtyMap = cardIds.ToDictionary(id => id, id => ownedQty.GetValueOrDefault(id, 1));
+            cards = await _db.CachedCards.Where(c => cardIds.Contains(c.CardId)).ToDictionaryAsync(c => c.CardId);
         }
         else if (mode == Views.ExportMode.Duplicates)
         {
             var dupes = await _db.OwnedCards.Where(o => o.Quantity > 1).ToListAsync();
             if (dupes.Count == 0) return 0;
-            cardIds = dupes.Select(o => o.CardId).ToList();
+            var cardIds = dupes.Select(o => o.CardId).ToList();
             qtyMap = dupes.ToDictionary(o => o.CardId, o => o.Quantity);
+            cards = await _db.CachedCards.Where(c => cardIds.Contains(c.CardId)).ToDictionaryAsync(c => c.CardId);
         }
         else if (mode == Views.ExportMode.Missing)
         {
@@ -2508,21 +2536,32 @@ public partial class MainViewModel : ObservableObject
                 .Where(c => !ownedIds.Contains(c.CardId) && !excludedIds.Contains(c.CardId))
                 .ToListAsync();
             if (missing.Count == 0) return 0;
-            cardIds = missing.Select(c => c.CardId).ToList();
-            qtyMap = cardIds.ToDictionary(id => id, _ => 1);
+            // Les CachedCard sont déjà en main ici — pas de re-requête par CardId.Contains(...) sur
+            // une liste potentiellement énorme (tout le catalogue manquant, 20k+ cartes) comme pour
+            // les autres modes ci-dessous : ça générerait une clause SQL IN avec un paramètre par
+            // carte, dépassant la limite de variables SQLite et plantant l'app (observé en test).
+            cards = missing.ToDictionary(c => c.CardId);
+            qtyMap = cards.Keys.ToDictionary(id => id, _ => 1);
         }
         else
         {
             var owned = await _db.OwnedCards.ToListAsync();
             if (owned.Count == 0) return 0;
-            cardIds = owned.Select(o => o.CardId).ToList();
+            var cardIds = owned.Select(o => o.CardId).ToList();
             qtyMap = owned.ToDictionary(o => o.CardId, o => o.Quantity);
+            cards = await _db.CachedCards.Where(c => cardIds.Contains(c.CardId)).ToDictionaryAsync(c => c.CardId);
         }
 
-        var cards = await _db.CachedCards.Where(c => cardIds.Contains(c.CardId)).ToDictionaryAsync(c => c.CardId);
+        cards = cards.Where(kv => setIdFilter.Contains(kv.Value.SetId)).ToDictionary(kv => kv.Key, kv => kv.Value);
+        if (cards.Count == 0) return 0;
         var setIds = cards.Values.Select(c => c.SetId).Distinct().ToList();
         var sets = await _db.CachedSets.Where(s => setIds.Contains(s.SetId)).ToDictionaryAsync(s => s.SetId, s => s.Name);
-        var ordered = cards.OrderBy(kv => kv.Value.SetId).ThenBy(kv => kv.Value.SortOrder).ToList();
+        var setReleaseDates = await _db.CachedSets.Where(s => setIds.Contains(s.SetId)).ToDictionaryAsync(s => s.SetId, s => s.ReleaseDate);
+        var ordered = cards
+            .OrderBy(kv => setReleaseDates.GetValueOrDefault(kv.Value.SetId, ""))
+            .ThenBy(kv => kv.Value.SetId)
+            .ThenBy(kv => kv.Value.SortOrder)
+            .ToList();
 
         using var writer = new StreamWriter(path, false, Encoding.UTF8);
 
