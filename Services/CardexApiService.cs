@@ -92,8 +92,83 @@ public class CardexApiService
         catch { return []; }
     }
 
+    // Retry avec backoff sur 429 "Too Many Requests" — confirmé en test direct le 2026-12-08 que
+    // l'API Cardex rate-limite assez agressivement (jp/sets/{id}/cards notamment, quand l'utilisateur
+    // clique plusieurs sets rapidement pour explorer le catalogue). Sans ça, GetStringAsync lève une
+    // HttpRequestException avalée par le catch générique des appelants, qui retombent silencieusement
+    // sur une liste vide sans distinguer "pas de données" de "API temporairement indisponible".
+    private async Task<string> GetWithRetryAsync(string path, int maxAttempts = 4)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await _http.GetStringAsync(path);
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests && attempt < maxAttempts)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1.5 * attempt));
+            }
+        }
+    }
+
+    // Catalogue japonais (étape 1 : consultation seule — voir [[project_japanese_sets]]). Endpoint
+    // dédié confirmé en test direct le 2026-12-08 (api.cardex-api.dev/api/jp/sets), pas un paramètre
+    // sur /sets — schéma différent (pas de PtcgoCode/ShortCode/Source côté sets, pas de prix côté
+    // cartes, nameEn fourni directement). Même pagination que GetSetsAsync/GetSetCardsAsync.
+    public async Task<List<CardexApiJpSet>> GetJpSetsAsync()
+    {
+        try
+        {
+            var all = new List<CardexApiJpSet>();
+            var page = 1;
+            while (true)
+            {
+                var response = await GetWithRetryAsync($"jp/sets?pageSize=250&page={page}");
+                var result = JsonSerializer.Deserialize<PagedResult<CardexApiJpSet>>(response, _json);
+                if (result is null || result.Items.Count == 0) break;
+                all.AddRange(result.Items);
+                if (all.Count >= result.TotalCount) break;
+                page++;
+            }
+            return all;
+        }
+        catch { return []; }
+    }
+
+    public async Task<List<CardexApiJpCard>> GetJpSetCardsAsync(string setId)
+    {
+        try
+        {
+            var all = new List<CardexApiJpCard>();
+            var page = 1;
+            while (true)
+            {
+                var response = await GetWithRetryAsync($"jp/sets/{setId}/cards?pageSize=250&page={page}");
+                var result = JsonSerializer.Deserialize<PagedResult<CardexApiJpCard>>(response, _json);
+                if (result is null || result.Items.Count == 0) break;
+                all.AddRange(result.Items);
+                if (all.Count >= result.TotalCount) break;
+                page++;
+            }
+            return all;
+        }
+        catch { return []; }
+    }
+
     private record PagedResult<T>(List<T> Items, int TotalCount);
 }
+
+// NameEn nullable : 7 des 130 sets JP n'en ont pas encore (vérifié en test le 2026-12-08), même
+// raison que CardexApiJpCard.NameEn.
+public record CardexApiJpSet(string Id, string Name, string? NameEn, string Series, int Total,
+    string ReleaseDate, string? LogoUrl, string? SymbolUrl, bool StandardLegal, bool ExpandedLegal);
+
+// NameEn nullable : certains sets récents renvoient "nameEn": null (ex. "M6a") — avec un string
+// non-nullable, System.Text.Json levait une exception à la désérialisation (avalée par le catch
+// générique de GetJpSetCardsAsync), faisant échouer silencieusement TOUT le set concerné.
+public record CardexApiJpCard(string Id, string SetId, string Name, string? NameEn, string Number,
+    string? ImageSmall, string? ImageLarge, string? Rarity, string? Supertype, List<string>? Types);
 
 public record CardexApiSet(string Id, string Name, string Series, int Total, string ReleaseDate,
     string? LogoUrl, string? SymbolUrl, bool StandardLegal, bool ExpandedLegal, string Source);

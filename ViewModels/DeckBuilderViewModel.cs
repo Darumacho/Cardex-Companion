@@ -79,7 +79,7 @@ public partial class DeckBrowserCardVm : ObservableObject
             ?? (ImageUrl.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
                 ? ImageUrl[..^4] + "_hires.png"
                 : ImageUrl);
-        Views.CardZoomWindow.ShowFor(Name, Number, Rarity, url, CardId, _imageCache);
+        Views.CardZoomWindow.ShowFor(Name, Number, Rarity, url, ImageUrl, CardId, _imageCache);
     }
 
     public async Task LoadImageAsync()
@@ -150,7 +150,7 @@ public partial class DeckEntryVm : ObservableObject
             ?? (ImageUrl.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
                 ? ImageUrl[..^4] + "_hires.png"
                 : ImageUrl);
-        Views.CardZoomWindow.ShowFor(Name, Number, Rarity, url, CardId, _imageCache);
+        Views.CardZoomWindow.ShowFor(Name, Number, Rarity, url, ImageUrl, CardId, _imageCache);
     }
 
     partial void OnQuantityChanged(int value)

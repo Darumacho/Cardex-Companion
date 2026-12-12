@@ -104,6 +104,50 @@ public static class StartupService
                 Quantity INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (CardId, Language))"); }
         catch { }
+        // Catalogue japonais — étape 1, consultation seule (voir project_japanese_sets). Même motif
+        // que les CREATE TABLE IF NOT EXISTS ci-dessus — EnsureCreated ne les crée qu'à la toute
+        // première exécution, jamais sur une base déjà existante. Même SQL que App.xaml.cs (WPF).
+        try { await db.Database.ExecuteSqlRawAsync(@"
+            CREATE TABLE IF NOT EXISTS CachedJpSets (
+                SetId TEXT PRIMARY KEY NOT NULL, Name TEXT NOT NULL DEFAULT '',
+                NameEn TEXT NOT NULL DEFAULT '',
+                Series TEXT NOT NULL DEFAULT '', Total INTEGER NOT NULL DEFAULT 0,
+                ReleaseDate TEXT NOT NULL DEFAULT '', LogoUrl TEXT NOT NULL DEFAULT '',
+                SymbolUrl TEXT NOT NULL DEFAULT '', CachedAt TEXT NOT NULL DEFAULT '',
+                StandardLegal INTEGER NOT NULL DEFAULT 0, ExpandedLegal INTEGER NOT NULL DEFAULT 0)"); }
+        catch { }
+        // NameEn ajouté après coup — même raison que Windows (App.xaml.cs).
+        try { await db.Database.ExecuteSqlRawAsync("ALTER TABLE CachedJpSets ADD COLUMN NameEn TEXT NOT NULL DEFAULT ''"); } catch { }
+        try { await db.Database.ExecuteSqlRawAsync(@"
+            CREATE TABLE IF NOT EXISTS CachedJpCards (
+                CardId TEXT PRIMARY KEY NOT NULL, SetId TEXT NOT NULL DEFAULT '',
+                Name TEXT NOT NULL DEFAULT '', NameEn TEXT NOT NULL DEFAULT '',
+                Number TEXT NOT NULL DEFAULT '', ImageSmall TEXT, ImageLarge TEXT,
+                Rarity TEXT, Supertype TEXT, Types TEXT, SortOrder INTEGER NOT NULL DEFAULT 0)"); }
+        catch { }
+        // Étape 2 du catalogue japonais — suivi de possession (voir project_japanese_sets). Tables
+        // séparées des équivalents EN (OwnedCards/WantedCards/ExcludedCards/CardTags) plutôt qu'une
+        // réutilisation : certains SetId JP sont identiques à des SetId EN (ex. "neo1"), mieux vaut ne
+        // jamais dépendre de l'unicité des CardId entre les deux catalogues.
+        try { await db.Database.ExecuteSqlRawAsync(@"
+            CREATE TABLE IF NOT EXISTS OwnedJpCards (
+                CardId TEXT PRIMARY KEY NOT NULL, SetId TEXT NOT NULL DEFAULT '',
+                Quantity INTEGER NOT NULL DEFAULT 1, IsHolo INTEGER NOT NULL DEFAULT 0,
+                OwnedAt TEXT NOT NULL DEFAULT '')"); }
+        catch { }
+        try { await db.Database.ExecuteSqlRawAsync(@"
+            CREATE TABLE IF NOT EXISTS WantedJpCards (
+                CardId TEXT PRIMARY KEY NOT NULL, SetId TEXT NOT NULL DEFAULT '')"); }
+        catch { }
+        try { await db.Database.ExecuteSqlRawAsync(@"
+            CREATE TABLE IF NOT EXISTS ExcludedJpCards (
+                CardId TEXT PRIMARY KEY NOT NULL, SetId TEXT NOT NULL DEFAULT '')"); }
+        catch { }
+        try { await db.Database.ExecuteSqlRawAsync(@"
+            CREATE TABLE IF NOT EXISTS CardJpTags (
+                CardId TEXT NOT NULL PRIMARY KEY,
+                TagId  INTEGER NOT NULL)"); }
+        catch { }
     }
 
     // Même enchaînement que la fin de App.OnStartup (WPF), avant LoadSetsAsync.

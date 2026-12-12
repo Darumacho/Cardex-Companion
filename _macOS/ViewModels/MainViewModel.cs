@@ -27,6 +27,14 @@ public partial class MainViewModel : ObservableObject
     private readonly PokeSpriteService _pokeSprite = new();
     private readonly AppSettings _settings;
 
+    // _db est un unique AppDbContext partagé sur toute la durée de vie de l'app, et n'est pas
+    // thread/réentrance-safe pour des opérations async qui se chevauchent — cocher plusieurs cartes
+    // rapidement (ex. compléter un set) déclenche des PropertyChanged "fire-and-forget" qui peuvent
+    // se chevaucher et faire planter/avaler silencieusement un SaveChangesAsync (constaté : seules
+    // les 2 premières cartes cochées d'une série de clics rapides se sauvegardaient). Ce verrou
+    // sérialise les écritures de possession (Quantity/Wanted/Excluded/Holo/Tag) sans bloquer l'UI.
+    private readonly SemaphoreSlim _cardWriteLock = new(1, 1);
+
     public ObservableCollection<LanguageOptionViewModel> LanguageOptions { get; } = [];
     public ObservableCollection<SeriesViewModel> Series { get; } = [];
     public ObservableCollection<SetViewModel> HomeFavorites { get; } = [];
@@ -60,6 +68,14 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private List<TemplateSetEntry> _templateSets = [];
     [ObservableProperty] private bool _isBinderView;
     [ObservableProperty] private bool _isSettingsOpen;
+
+    // Toggle de catalogue (drapeau UK/JP près du logo) : bascule la sidebar/zone principale entre
+    // sets EN classiques et sets japonais (étape 1, lecture seule — voir project_japanese_sets et
+    // LoadJapaneseSetsAsync/SelectSetAsync). L'écran d'accueil (IsHomeVisible) est commun aux deux
+    // catalogues — Favoris/Ma Collection s'appliquent déjà génériquement au set actif (voir
+    // RefreshSpecialGroups), stats/achievements/wanted/dupes restent ceux de la collection EN
+    // (pas de concept équivalent côté JP tant que l'étape 2 n'existe pas), affichés tels quels.
+    [ObservableProperty] private bool _isJapaneseCatalog;
 
     private int _selectedTab;
     public int SelectedTab
@@ -392,20 +408,99 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    // Pendant de RefreshTagSectionsAsync pour le catalogue japonais (étape 2 — voir
+    // project_japanese_sets) : remplit la même collection TagSections, mais depuis les tables Jp —
+    // un seul catalogue est affiché à la fois sur l'écran d'accueil (voir IsJapaneseCatalog).
+    private async Task RefreshJpTagSectionsAsync()
+    {
+        var taggedCards = await _db.CardJpTags.ToListAsync();
+        TagSections.Clear();
+        if (taggedCards.Count == 0) return;
+
+        var cardIds = taggedCards.Select(ct => ct.CardId).ToList();
+        var cards = await _db.CachedJpCards
+            .Where(c => cardIds.Contains(c.CardId))
+            .OrderBy(c => c.SetId).ThenBy(c => c.SortOrder)
+            .ToListAsync();
+
+        var setIds = cards.Select(c => c.SetId).Distinct().ToList();
+        var setNames = await _db.CachedJpSets
+            .Where(s => setIds.Contains(s.SetId))
+            .ToDictionaryAsync(s => s.SetId, s => string.IsNullOrEmpty(s.NameEn) ? s.Name : s.NameEn);
+
+        var ownedQty = await _db.OwnedJpCards
+            .Where(o => cardIds.Contains(o.CardId))
+            .ToDictionaryAsync(o => o.CardId, o => o.Quantity);
+
+        foreach (var tag in Tags)
+        {
+            var tagCardIds = taggedCards
+                .Where(ct => ct.TagId == tag.Id)
+                .Select(ct => ct.CardId)
+                .ToHashSet();
+            if (tagCardIds.Count == 0) continue;
+
+            var section = new TagSectionViewModel(tag);
+            foreach (var c in cards.Where(c => tagCardIds.Contains(c.CardId)))
+                section.Cards.Add(new SearchResultViewModel(
+                    c.CardId, string.IsNullOrEmpty(c.NameEn) ? c.Name : c.NameEn, c.Number, c.SetId,
+                    setNames.GetValueOrDefault(c.SetId, c.SetId),
+                    c.ImageSmall ?? "", c.Rarity,
+                    ownedQty.GetValueOrDefault(c.CardId),
+                    _imageCache));
+
+            TagSections.Add(section);
+
+            using var sem = new SemaphoreSlim(8, 8);
+            _ = Task.WhenAll(section.Cards.Select(async vm =>
+            {
+                await sem.WaitAsync();
+                try { await vm.LoadImageAsync(); }
+                catch { }
+                finally { sem.Release(); }
+            }));
+        }
+    }
+
     private async Task OnCardTagChangedAsync(CardViewModel card, TagViewModel? tag)
     {
-        var entry = await _db.CardTags.FindAsync(card.CardId);
-        if (tag is not null)
+        await _cardWriteLock.WaitAsync();
+        try
         {
-            if (entry is null) _db.CardTags.Add(new Models.CardTag { CardId = card.CardId, TagId = tag.Id });
-            else entry.TagId = tag.Id;
+            if (card.IsJapanese)
+            {
+                var jpEntry = await _db.CardJpTags.FindAsync(card.CardId);
+                if (tag is not null)
+                {
+                    if (jpEntry is null) _db.CardJpTags.Add(new CardJpTag { CardId = card.CardId, TagId = tag.Id });
+                    else jpEntry.TagId = tag.Id;
+                }
+                else if (jpEntry is not null)
+                {
+                    _db.CardJpTags.Remove(jpEntry);
+                }
+                await _db.SaveChangesAsync();
+                await RefreshJpTagSectionsAsync();
+                return;
+            }
+
+            var entry = await _db.CardTags.FindAsync(card.CardId);
+            if (tag is not null)
+            {
+                if (entry is null) _db.CardTags.Add(new Models.CardTag { CardId = card.CardId, TagId = tag.Id });
+                else entry.TagId = tag.Id;
+            }
+            else if (entry is not null)
+            {
+                _db.CardTags.Remove(entry);
+            }
+            await _db.SaveChangesAsync();
+            await RefreshTagSectionsAsync();
         }
-        else if (entry is not null)
+        finally
         {
-            _db.CardTags.Remove(entry);
+            _cardWriteLock.Release();
         }
-        await _db.SaveChangesAsync();
-        await RefreshTagSectionsAsync();
     }
 
     public MainViewModel(PokemonTcgService tcgService, TCGdexService tcgdexService, ImageCacheService imageCache, AppDbContext db, CardexApiService cardexApi)
@@ -638,6 +733,91 @@ public partial class MainViewModel : ObservableObject
         SelectedTab = 0;
         GlobalSearch = "";
         SearchResults.Clear();
+    }
+
+    // Toggle de catalogue EN/JP (drapeaux, voir MainWindow.axaml près du logo) — remplace l'ancienne
+    // fenêtre séparée JapaneseSetsWindow (étape 1 du catalogue japonais, voir project_japanese_sets) :
+    // la sidebar/zone principale existantes sont réutilisées telles quelles, le suivi de possession
+    // JP (étape 2) écrivant dans des tables dédiées (CardViewModel.IsJapanese).
+    [RelayCommand]
+    private async Task SelectEnglishCatalogAsync()
+    {
+        if (!IsJapaneseCatalog || IsBusy) return;
+        IsJapaneseCatalog = false;
+        if (SelectedSet is not null) { SelectedSet.IsSelected = false; SelectedSet = null; }
+        Series.Clear();
+        HomeFavorites.Clear();
+        HomeCollection.Clear();
+        await LoadSetsAsync();
+    }
+
+    [RelayCommand]
+    private async Task SelectJapaneseCatalogAsync()
+    {
+        if (IsJapaneseCatalog || IsBusy) return;
+        IsJapaneseCatalog = true;
+        if (SelectedSet is not null) { SelectedSet.IsSelected = false; SelectedSet = null; }
+        Series.Clear();
+        HomeFavorites.Clear();
+        HomeCollection.Clear();
+        await LoadJapaneseSetsAsync();
+    }
+
+    [RelayCommand]
+    public async Task LoadJapaneseSetsAsync()
+    {
+        if (IsBusy) return;
+        IsBusy = true;
+        StatusText = "Loading Japanese sets…";
+        try
+        {
+            var cachedJp = await _db.CachedJpSets.ToListAsync();
+            if (cachedJp.Count == 0)
+            {
+                var apiSets = await _cardexApi.GetJpSetsAsync();
+                if (apiSets.Count == 0)
+                {
+                    StatusText = "Could not load Japanese sets (API unavailable?).";
+                    return;
+                }
+
+                var now = DateTime.UtcNow;
+                _db.CachedJpSets.AddRange(apiSets.Select(s => new CachedJpSet
+                {
+                    SetId = s.Id, Name = s.Name, NameEn = s.NameEn ?? "", Series = s.Series, Total = s.Total,
+                    ReleaseDate = s.ReleaseDate, LogoUrl = s.LogoUrl ?? "", SymbolUrl = s.SymbolUrl ?? "",
+                    CachedAt = now, StandardLegal = s.StandardLegal, ExpandedLegal = s.ExpandedLegal
+                }));
+                await _db.SaveChangesAsync();
+                cachedJp = await _db.CachedJpSets.ToListAsync();
+            }
+
+            BuildSeries(cachedJp.Select(s =>
+                new SetData(s.SetId, string.IsNullOrEmpty(s.NameEn) ? s.Name : s.NameEn, s.Total, s.Series,
+                    s.ReleaseDate, s.LogoUrl, s.SymbolUrl, "jp")));
+
+            StatusText = $"{cachedJp.Count} Japanese sets loaded.";
+
+            var favoriteIds = (await _db.FavoriteSets.Select(f => f.SetId).ToListAsync()).ToHashSet();
+            ApplyFavorites(favoriteIds);
+            var ignoredIds = (await _db.IgnoredSets.Select(i => i.SetId).ToListAsync()).ToHashSet();
+            ApplyIgnored(ignoredIds);
+            await ApplyJpOwnedCountsAsync();
+            RefreshSpecialGroups();
+            _ = LoadSymbolsAsync(Series.SelectMany(s => s.Sets).ToList());
+            if (ShowSetArtworkInSearch) _ = LoadLogosAsync(Series.SelectMany(s => s.Sets).ToList());
+            _ = LoadJpWantedCardsAsync();
+            _ = LoadJpDuplicateCardsAsync();
+            _ = RefreshJpTagSectionsAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Error loading Japanese sets — {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
     }
 
     [RelayCommand]
@@ -1018,6 +1198,38 @@ public partial class MainViewModel : ObservableObject
             }
     }
 
+    // Pendant de ApplyOwnedCountsAsync pour le catalogue japonais (étape 2 — voir
+    // project_japanese_sets) : permet d'afficher la complétion d'un set JP dans la sidebar avant même
+    // de l'avoir ouvert cette session (sinon OwnedCount retombe sur 0 tant que Cards est vide).
+    private async Task ApplyJpOwnedCountsAsync()
+    {
+        var ownedCounts = await _db.OwnedJpCards
+            .GroupBy(o => o.SetId)
+            .Select(g => new { SetId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(g => g.SetId, g => g.Count);
+
+        var excludedCounts = await _db.ExcludedJpCards
+            .GroupBy(e => e.SetId)
+            .Select(g => new { SetId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(g => g.SetId, g => g.Count);
+
+        var excludedOwnedCounts = await _db.ExcludedJpCards
+            .Where(e => _db.OwnedJpCards.Any(o => o.CardId == e.CardId))
+            .GroupBy(e => e.SetId)
+            .Select(g => new { SetId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(g => g.SetId, g => g.Count);
+
+        foreach (var series in Series)
+            foreach (var set in series.Sets)
+            {
+                if (ownedCounts.TryGetValue(set.SetId, out var count))
+                    set.SetPreloadedCount(count);
+                excludedCounts.TryGetValue(set.SetId, out var excTotal);
+                excludedOwnedCounts.TryGetValue(set.SetId, out var excOwned);
+                set.SetPreloadedExclusionCounts(excTotal, excOwned);
+            }
+    }
+
     [RelayCommand]
     public async Task SelectSetAsync(SetViewModel set)
     {
@@ -1040,23 +1252,46 @@ public partial class MainViewModel : ObservableObject
         StatusText = $"Loading {set.Name}…";
         try
         {
-            var ownedRows = await _db.OwnedCards
-                .Where(o => o.SetId == set.SetId)
-                .ToListAsync();
-            var ownedMap = ownedRows.ToDictionary(o => o.CardId, o => o.Quantity);
-            var holoIds = ownedRows.Where(o => o.IsHolo).Select(o => o.CardId).ToHashSet();
+            Dictionary<string, int> ownedMap;
+            HashSet<string> holoIds;
+            Dictionary<string, Dictionary<string, int>> langMap;
+            HashSet<string> wantedIds;
+            HashSet<string> excludedIds;
 
-            var langMap = await BuildLanguageMapAsync(set.SetId, ownedMap);
+            if (set.Source == "jp")
+            {
+                // Étape 2 du catalogue japonais (voir project_japanese_sets) : tables séparées des
+                // équivalents EN, et pas de suivi multi-langue (une carte JP n'a pas de "variante
+                // langue" à elle-même).
+                var jpOwnedRows = await _db.OwnedJpCards.Where(o => o.SetId == set.SetId).ToListAsync();
+                ownedMap = jpOwnedRows.ToDictionary(o => o.CardId, o => o.Quantity);
+                holoIds = jpOwnedRows.Where(o => o.IsHolo).Select(o => o.CardId).ToHashSet();
+                langMap = new();
+                wantedIds = (await _db.WantedJpCards.Where(w => w.SetId == set.SetId)
+                    .Select(w => w.CardId).ToListAsync()).ToHashSet();
+                excludedIds = (await _db.ExcludedJpCards.Where(e => e.SetId == set.SetId)
+                    .Select(e => e.CardId).ToListAsync()).ToHashSet();
+            }
+            else
+            {
+                var ownedRows = await _db.OwnedCards
+                    .Where(o => o.SetId == set.SetId)
+                    .ToListAsync();
+                ownedMap = ownedRows.ToDictionary(o => o.CardId, o => o.Quantity);
+                holoIds = ownedRows.Where(o => o.IsHolo).Select(o => o.CardId).ToHashSet();
 
-            var wantedIds = (await _db.WantedCards
-                .Where(w => w.SetId == set.SetId)
-                .Select(w => w.CardId)
-                .ToListAsync()).ToHashSet();
+                langMap = await BuildLanguageMapAsync(set.SetId, ownedMap);
 
-            var excludedIds = (await _db.ExcludedCards
-                .Where(e => e.SetId == set.SetId)
-                .Select(e => e.CardId)
-                .ToListAsync()).ToHashSet();
+                wantedIds = (await _db.WantedCards
+                    .Where(w => w.SetId == set.SetId)
+                    .Select(w => w.CardId)
+                    .ToListAsync()).ToHashSet();
+
+                excludedIds = (await _db.ExcludedCards
+                    .Where(e => e.SetId == set.SetId)
+                    .Select(e => e.CardId)
+                    .ToListAsync()).ToHashSet();
+            }
 
             var cachedCards = (await _db.CachedCards
                 .Where(c => c.SetId == set.SetId)
@@ -1064,7 +1299,13 @@ public partial class MainViewModel : ObservableObject
                 .OrderBy(c => CardNumberSort(c.Number))
                 .ToList();
 
-            if (cachedCards.Count > 0)
+            // set.Source != "jp" est nécessaire ici : certains SetId japonais sont identiques à des
+            // SetId pokemontcg.io (ex. "neo1"-"neo4" pour Neo Genesis/Discovery/Revelation/Destiny,
+            // confirmé en direct sur l'API) — sans ce garde, cette branche EN prenait silencieusement
+            // la main sur les sets JP de même id dès que des CachedCards EN existaient déjà pour ce
+            // SetId, affichant noms/images/prix Cardmarket-TCGPlayer anglais à la place des cartes
+            // japonaises (signalé par l'utilisateur sur le bloc "Neo").
+            if (cachedCards.Count > 0 && set.Source != "jp")
             {
                 var setCardIds = cachedCards.Select(c => c.CardId).ToList();
                 var cardTagMap = await _db.CardTags
@@ -1083,6 +1324,18 @@ public partial class MainViewModel : ObservableObject
                 {
                     await LoadCardsFromTcgdexAsync(set, ownedMap, wantedIds, excludedIds, langMap, holoIds);
                     StatusText = $"{set.Name} — {set.CompletionText}";
+                }
+                catch (Exception ex)
+                {
+                    StatusText = $"Could not load {set.Name} — API error: {ex.Message}";
+                    return;
+                }
+            }
+            else if (set.Source == "jp")
+            {
+                try
+                {
+                    await LoadJpCardsAsync(set, ownedMap, wantedIds, excludedIds, langMap, holoIds);
                 }
                 catch (Exception ex)
                 {
@@ -1205,6 +1458,72 @@ public partial class MainViewModel : ObservableObject
         BuildCardViewModels(cardData.OrderBy(c => CardNumberSort(c.Number)), ownedMap, wantedIds, excludedIds, set, langMap, holoIds: holoIds);
     }
 
+    // Catalogue japonais, étape 2 (suivi de possession — voir project_japanese_sets) :
+    // ownedMap/wantedIds/excludedIds viennent des tables Jp dédiées (voir SelectSetAsync), construit
+    // ici en plus le cardTagMap depuis CardJpTags. BuildCardViewModels reçoit isJapanese:true pour
+    // que les write-through (OnCardQuantityChangedAsync et consorts) écrivent dans les bonnes tables.
+    private async Task LoadJpCardsAsync(SetViewModel set, Dictionary<string, int> ownedMap,
+        HashSet<string> wantedIds, HashSet<string> excludedIds, Dictionary<string, Dictionary<string, int>> langMap,
+        HashSet<string>? holoIds = null)
+    {
+        var cached = await _db.CachedJpCards.Where(c => c.SetId == set.SetId)
+            .OrderBy(c => c.SortOrder).ToListAsync();
+
+        // L'API Cardex est remplie itérativement par l'utilisateur (voir project_japanese_sets) :
+        // un set visité AVANT que ses images ne soient ajoutées restait bloqué pour toujours avec un
+        // cache local "sans image" (la condition cached.Count == 0 ne redevenait jamais vraie). Si
+        // AUCUNE carte en cache n'a d'image, on retente un fetch frais plutôt que de considérer ce
+        // cache comme définitif.
+        var isStale = cached.Count > 0 && cached.All(c => string.IsNullOrEmpty(c.ImageSmall));
+
+        if (cached.Count == 0 || isStale)
+        {
+            var apiCards = await _cardexApi.GetJpSetCardsAsync(set.SetId);
+            if (apiCards.Count == 0)
+            {
+                if (cached.Count == 0)
+                {
+                    StatusText = $"Could not load cards for {set.Name} (API unavailable or rate-limited — try again in a moment).";
+                    return;
+                }
+                // Refetch indisponible mais un cache (même sans image) existe déjà : on l'affiche.
+            }
+            else
+            {
+                if (isStale)
+                {
+                    _db.CachedJpCards.RemoveRange(cached);
+                    await _db.SaveChangesAsync();
+                }
+
+                var order = 0;
+                _db.CachedJpCards.AddRange(apiCards.Select(c => new CachedJpCard
+                {
+                    CardId = c.Id, SetId = c.SetId, Name = c.Name, NameEn = c.NameEn ?? "", Number = c.Number,
+                    ImageSmall = c.ImageSmall, ImageLarge = c.ImageLarge, Rarity = c.Rarity,
+                    Supertype = c.Supertype,
+                    Types = c.Types is { Count: > 0 } ? string.Join(", ", c.Types) : null,
+                    SortOrder = order++
+                }));
+                await _db.SaveChangesAsync();
+                cached = await _db.CachedJpCards.Where(c => c.SetId == set.SetId)
+                    .OrderBy(c => c.SortOrder).ToListAsync();
+            }
+        }
+
+        var jpCardIds = cached.Select(c => c.CardId).ToList();
+        var cardTagMap = await _db.CardJpTags
+            .Where(ct => jpCardIds.Contains(ct.CardId))
+            .ToDictionaryAsync(ct => ct.CardId, ct => ct.TagId);
+
+        BuildCardViewModels(cached.Select(c =>
+            new CardData(c.CardId, string.IsNullOrEmpty(c.NameEn) ? c.Name : c.NameEn, c.Number, c.SetId,
+                c.ImageSmall ?? "", c.ImageLarge, c.Rarity, Supertype: c.Supertype)),
+            ownedMap, wantedIds, excludedIds, set, langMap, cardTagMap, holoIds, isJapanese: true);
+
+        StatusText = $"{set.Name} — {cached.Count} cards";
+    }
+
     // Construit (une fois, à la première ouverture d'un set) la map CardId -> quantité par langue
     // depuis OwnedCardLanguages. Si plus d'une langue est suivie, toute carte déjà possédée
     // (ownedMap) mais sans détail par langue encore enregistré se voit attribuer rétroactivement
@@ -1262,13 +1581,17 @@ public partial class MainViewModel : ObservableObject
     private void BuildCardViewModels(IEnumerable<CardData> cards, Dictionary<string, int> ownedMap,
         HashSet<string> wantedIds, HashSet<string> excludedIds, SetViewModel set,
         Dictionary<string, Dictionary<string, int>> langMap,
-        Dictionary<string, int>? cardTagMap = null, HashSet<string>? holoIds = null)
+        Dictionary<string, int>? cardTagMap = null, HashSet<string>? holoIds = null, bool isJapanese = false)
     {
         var deckMap = IsDeckBuilderTabActive
             ? DeckBuilder.DeckEntries.GroupBy(e => e.CardId).ToDictionary(g => g.Key, g => g.Sum(e => e.Quantity))
             : null;
 
-        var isMultiLanguage = _settings.TrackedLanguages.Count > 1;
+        // Pas de suivi multi-langue pour les cartes japonaises : ce sont déjà des impressions
+        // japonaises, pas des variantes "même carte imprimée dans une autre langue" (concept propre
+        // au suivi EN). Forcé à false ici plutôt que de dépendre de _settings.TrackedLanguages, qui
+        // s'applique globalement et n'a pas de sens pour ce catalogue.
+        var isMultiLanguage = !isJapanese && _settings.TrackedLanguages.Count > 1;
         var trackedLanguages = isMultiLanguage
             ? LanguageCatalog.All.Select(l => l.Code).Where(c => _settings.TrackedLanguages.Contains(c)).ToList()
             : null;
@@ -1283,7 +1606,7 @@ public partial class MainViewModel : ObservableObject
                 excludedIds.Contains(card.Id),
                 _imageCache, card.Supertype, card.Subtypes,
                 trackedLanguages, langMap.GetValueOrDefault(card.Id),
-                holoIds?.Contains(card.Id) ?? false)
+                holoIds?.Contains(card.Id) ?? false, isJapanese)
             {
                 CmLow = card.CmLow,
                 TcgLow = card.TcgLow,
@@ -1320,25 +1643,52 @@ public partial class MainViewModel : ObservableObject
 
     private async Task OnCardWantedChangedAsync(CardViewModel card, SetViewModel set)
     {
-        var entry = await _db.WantedCards.FindAsync(card.CardId);
-        if (card.IsWanted)
+        await _cardWriteLock.WaitAsync();
+        try
         {
-            if (entry is null)
-                _db.WantedCards.Add(new WantedCard { CardId = card.CardId, SetId = card.SetId });
-        }
-        else if (entry is not null)
-        {
-            _db.WantedCards.Remove(entry);
-        }
+            if (card.IsJapanese)
+            {
+                var jpEntry = await _db.WantedJpCards.FindAsync(card.CardId);
+                if (card.IsWanted)
+                {
+                    if (jpEntry is null)
+                        _db.WantedJpCards.Add(new WantedJpCard { CardId = card.CardId, SetId = card.SetId });
+                }
+                else if (jpEntry is not null)
+                {
+                    _db.WantedJpCards.Remove(jpEntry);
+                }
+                await _db.SaveChangesAsync();
+                set.NotifyWantsChanged();
+                await LoadJpWantedCardsAsync();
+                // Pas d'achievement : ne porte que sur la collection EN (voir project_japanese_sets).
+                return;
+            }
 
-        await _db.SaveChangesAsync();
-        set.NotifyWantsChanged();
-        await LoadWantedCardsAsync();
+            var entry = await _db.WantedCards.FindAsync(card.CardId);
+            if (card.IsWanted)
+            {
+                if (entry is null)
+                    _db.WantedCards.Add(new WantedCard { CardId = card.CardId, SetId = card.SetId });
+            }
+            else if (entry is not null)
+            {
+                _db.WantedCards.Remove(entry);
+            }
 
-        if (card.IsWanted)
+            await _db.SaveChangesAsync();
+            set.NotifyWantsChanged();
+            await LoadWantedCardsAsync();
+
+            if (card.IsWanted)
+            {
+                var wantedCount = await _db.WantedCards.CountAsync();
+                if (wantedCount >= 10) await AchievementService.CheckAsync("wanted_10", _db);
+            }
+        }
+        finally
         {
-            var wantedCount = await _db.WantedCards.CountAsync();
-            if (wantedCount >= 10) await AchievementService.CheckAsync("wanted_10", _db);
+            _cardWriteLock.Release();
         }
     }
 
@@ -1347,10 +1697,27 @@ public partial class MainViewModel : ObservableObject
     // existe toujours ici en pratique ; no-op défensif sinon plutôt que de créer une possession.
     private async Task OnCardHoloChangedAsync(CardViewModel card)
     {
-        var entry = await _db.OwnedCards.FindAsync(card.CardId);
-        if (entry is null) return;
-        entry.IsHolo = card.IsHolo;
-        await _db.SaveChangesAsync();
+        await _cardWriteLock.WaitAsync();
+        try
+        {
+            if (card.IsJapanese)
+            {
+                var jpEntry = await _db.OwnedJpCards.FindAsync(card.CardId);
+                if (jpEntry is null) return;
+                jpEntry.IsHolo = card.IsHolo;
+                await _db.SaveChangesAsync();
+                return;
+            }
+
+            var entry = await _db.OwnedCards.FindAsync(card.CardId);
+            if (entry is null) return;
+            entry.IsHolo = card.IsHolo;
+            await _db.SaveChangesAsync();
+        }
+        finally
+        {
+            _cardWriteLock.Release();
+        }
     }
 
     private async Task LoadWantedCardsAsync()
@@ -1395,6 +1762,51 @@ public partial class MainViewModel : ObservableObject
         }));
     }
 
+    // Pendant de LoadWantedCardsAsync pour le catalogue japonais (étape 2 — voir
+    // project_japanese_sets) : remplit la même collection WantedCards, mais depuis les tables Jp —
+    // un seul catalogue est affiché à la fois sur l'écran d'accueil (voir IsJapaneseCatalog).
+    private async Task LoadJpWantedCardsAsync()
+    {
+        var wantedIds = (await _db.WantedJpCards.Select(w => w.CardId).ToListAsync()).ToHashSet();
+        if (wantedIds.Count == 0)
+        {
+            WantedCards.Clear();
+            return;
+        }
+
+        var cards = await _db.CachedJpCards
+            .Where(c => wantedIds.Contains(c.CardId))
+            .OrderBy(c => c.SetId).ThenBy(c => c.SortOrder)
+            .ToListAsync();
+
+        var setIds = cards.Select(c => c.SetId).Distinct().ToList();
+        var setNames = await _db.CachedJpSets
+            .Where(s => setIds.Contains(s.SetId))
+            .ToDictionaryAsync(s => s.SetId, s => string.IsNullOrEmpty(s.NameEn) ? s.Name : s.NameEn);
+
+        var ownedQty = await _db.OwnedJpCards
+            .Where(o => wantedIds.Contains(o.CardId))
+            .ToDictionaryAsync(o => o.CardId, o => o.Quantity);
+
+        WantedCards.Clear();
+        foreach (var c in cards)
+            WantedCards.Add(new SearchResultViewModel(
+                c.CardId, string.IsNullOrEmpty(c.NameEn) ? c.Name : c.NameEn, c.Number, c.SetId,
+                setNames.GetValueOrDefault(c.SetId, c.SetId),
+                c.ImageSmall ?? "", c.Rarity,
+                ownedQty.GetValueOrDefault(c.CardId),
+                _imageCache));
+
+        using var sem2 = new SemaphoreSlim(8, 8);
+        _ = Task.WhenAll(WantedCards.Select(async vm =>
+        {
+            await sem2.WaitAsync();
+            try { await vm.LoadImageAsync(); }
+            catch { }
+            finally { sem2.Release(); }
+        }));
+    }
+
     private async Task LoadDuplicateCardsAsync()
     {
         var dupes = await _db.OwnedCards.Where(o => o.Quantity > 1).ToListAsync();
@@ -1436,9 +1848,59 @@ public partial class MainViewModel : ObservableObject
         }));
     }
 
+    // Pendant de LoadDuplicateCardsAsync pour le catalogue japonais (étape 2 — voir
+    // project_japanese_sets) : remplit la même collection DuplicateCards, mais depuis les tables Jp.
+    private async Task LoadJpDuplicateCardsAsync()
+    {
+        var dupes = await _db.OwnedJpCards.Where(o => o.Quantity > 1).ToListAsync();
+        if (dupes.Count == 0)
+        {
+            DuplicateCards.Clear();
+            return;
+        }
+
+        var cardIds = dupes.Select(o => o.CardId).ToList();
+        var cards = await _db.CachedJpCards
+            .Where(c => cardIds.Contains(c.CardId))
+            .OrderBy(c => c.SetId).ThenBy(c => c.SortOrder)
+            .ToListAsync();
+
+        var setIds = cards.Select(c => c.SetId).Distinct().ToList();
+        var setNames = await _db.CachedJpSets
+            .Where(s => setIds.Contains(s.SetId))
+            .ToDictionaryAsync(s => s.SetId, s => string.IsNullOrEmpty(s.NameEn) ? s.Name : s.NameEn);
+
+        var qtyMap = dupes.ToDictionary(o => o.CardId, o => o.Quantity);
+
+        DuplicateCards.Clear();
+        foreach (var c in cards)
+            DuplicateCards.Add(new SearchResultViewModel(
+                c.CardId, string.IsNullOrEmpty(c.NameEn) ? c.Name : c.NameEn, c.Number, c.SetId,
+                setNames.GetValueOrDefault(c.SetId, c.SetId),
+                c.ImageSmall ?? "", c.Rarity,
+                qtyMap.GetValueOrDefault(c.CardId),
+                _imageCache));
+
+        using var sem2 = new SemaphoreSlim(8, 8);
+        _ = Task.WhenAll(DuplicateCards.Select(async vm =>
+        {
+            await sem2.WaitAsync();
+            try { await vm.LoadImageAsync(); }
+            catch { }
+            finally { sem2.Release(); }
+        }));
+    }
+
+    // Préfixe de clé de cache disque (ImageCacheService, fichiers nommés par cette clé) distinct par
+    // catalogue : plusieurs SetId JP sont identiques aux SetId EN (ex. "neo1"-"neo4" pour Neo
+    // Genesis/Discovery/Revelation/Destiny, confirmé en direct sur l'API) — sans ce préfixe, le logo
+    // EN déjà en cache était silencieusement réutilisé pour le set JP de même id (signalé par
+    // l'utilisateur sur le bloc "Neo"). Voir aussi CardViewModel.ImageCacheKey pour les cartes.
+    private static string SetCacheKey(SetViewModel set) => set.Source == "jp" ? $"jp_{set.SetId}" : set.SetId;
+
     private async Task LoadLogoAsync(SetViewModel set)
     {
-        var img = await _imageCache.GetImageAsync(set.LogoUrl, $"logo_{set.SetId}");
+        var img = await _imageCache.GetImageAsync(set.LogoUrl, $"logo_{SetCacheKey(set)}");
         set.LogoImage = img;
     }
 
@@ -1450,7 +1912,7 @@ public partial class MainViewModel : ObservableObject
             await semaphore.WaitAsync();
             try
             {
-                var img = await _imageCache.GetImageAsync(set.SymbolUrl, $"sym_{set.SetId}");
+                var img = await _imageCache.GetImageAsync(set.SymbolUrl, $"sym_{SetCacheKey(set)}");
                 set.SymbolImage = img;
             }
             catch { }
@@ -1469,7 +1931,7 @@ public partial class MainViewModel : ObservableObject
             await semaphore.WaitAsync();
             try
             {
-                var img = await _imageCache.GetImageAsync(set.LogoUrl, $"logo_{set.SetId}");
+                var img = await _imageCache.GetImageAsync(set.LogoUrl, $"logo_{SetCacheKey(set)}");
                 set.LogoImage = img;
             }
             catch { }
@@ -1551,6 +2013,33 @@ public partial class MainViewModel : ObservableObject
     private async Task OnCardQuantityChangedAsync(CardViewModel card, SetViewModel set)
     {
         if (_isBulkUpdate) return;
+
+        await _cardWriteLock.WaitAsync();
+        try
+        {
+        if (card.IsJapanese)
+        {
+            var jpEntry = await _db.OwnedJpCards.FindAsync(card.CardId);
+            if (card.Quantity > 0)
+            {
+                if (jpEntry is null)
+                    _db.OwnedJpCards.Add(new OwnedJpCard { CardId = card.CardId, SetId = card.SetId, Quantity = card.Quantity });
+                else
+                    jpEntry.Quantity = card.Quantity;
+            }
+            else if (jpEntry is not null)
+            {
+                _db.OwnedJpCards.Remove(jpEntry);
+            }
+
+            await _db.SaveChangesAsync();
+            set.NotifyOwnershipChanged();
+            RefreshSpecialGroups();
+            _ = LoadJpDuplicateCardsAsync();
+            StatusText = $"{set.Name} — {set.CompletionText}";
+            // Pas d'achievements : ne portent que sur la collection EN (voir project_japanese_sets).
+            return;
+        }
 
         var entry = await _db.OwnedCards.FindAsync(card.CardId);
         if (card.Quantity > 0)
@@ -1711,6 +2200,11 @@ public partial class MainViewModel : ObservableObject
             if (set.Total > 250)
                 await AchievementService.CheckAsync("big_set", _db);
         }
+        }
+        finally
+        {
+            _cardWriteLock.Release();
+        }
     }
 
     [RelayCommand]
@@ -1720,8 +2214,48 @@ public partial class MainViewModel : ObservableObject
 
         bool targetState = !SelectedSet.AllOwned;
         _isBulkUpdate = true;
+        await _cardWriteLock.WaitAsync();
         try
         {
+            // Set japonais (étape 2 — voir project_japanese_sets) : table dédiée OwnedJpCards, pas
+            // de suivi multi-langue (ce bloc EN plus bas ne s'applique pas à ces cartes). Ce chemin
+            // manquait initialement — "Check all" écrivait en dur dans OwnedCards (EN), perdant
+            // silencieusement toute case cochée en masse sur un set JP (signalé par l'utilisateur).
+            if (SelectedSet.Source == "jp")
+            {
+                if (targetState)
+                {
+                    var existingJpIds = (await _db.OwnedJpCards
+                        .Where(o => o.SetId == SelectedSet.SetId)
+                        .Select(o => o.CardId)
+                        .ToListAsync()).ToHashSet();
+
+                    foreach (var card in SelectedSet.Cards)
+                    {
+                        card.IsOwned = true;
+                        if (!existingJpIds.Contains(card.CardId))
+                            _db.OwnedJpCards.Add(new OwnedJpCard { CardId = card.CardId, SetId = card.SetId });
+                    }
+                }
+                else
+                {
+                    var toRemoveJp = await _db.OwnedJpCards
+                        .Where(o => o.SetId == SelectedSet.SetId)
+                        .ToListAsync();
+                    _db.OwnedJpCards.RemoveRange(toRemoveJp);
+
+                    foreach (var card in SelectedSet.Cards)
+                        card.IsOwned = false;
+                }
+
+                await _db.SaveChangesAsync();
+                SelectedSet.NotifyOwnershipChanged();
+                RefreshSpecialGroups();
+                _ = LoadJpDuplicateCardsAsync();
+                StatusText = $"{SelectedSet.Name} — {SelectedSet.CompletionText}";
+                return;
+            }
+
             if (targetState)
             {
                 var existingIds = (await _db.OwnedCards
@@ -1776,6 +2310,7 @@ public partial class MainViewModel : ObservableObject
         finally
         {
             _isBulkUpdate = false;
+            _cardWriteLock.Release();
         }
     }
 
@@ -1958,24 +2493,51 @@ public partial class MainViewModel : ObservableObject
 
     private async Task OnCardExcludedChangedAsync(CardViewModel card, SetViewModel set)
     {
-        var entry = await _db.ExcludedCards.FindAsync(card.CardId);
-        if (card.IsExcluded)
+        await _cardWriteLock.WaitAsync();
+        try
         {
-            if (entry is null)
-                _db.ExcludedCards.Add(new ExcludedCard { CardId = card.CardId, SetId = card.SetId });
-        }
-        else if (entry is not null)
-        {
-            _db.ExcludedCards.Remove(entry);
-        }
-        await _db.SaveChangesAsync();
-        set.NotifyExclusionChanged();
-        StatusText = $"{set.Name} — {set.CompletionText}";
+            if (card.IsJapanese)
+            {
+                var jpEntry = await _db.ExcludedJpCards.FindAsync(card.CardId);
+                if (card.IsExcluded)
+                {
+                    if (jpEntry is null)
+                        _db.ExcludedJpCards.Add(new ExcludedJpCard { CardId = card.CardId, SetId = card.SetId });
+                }
+                else if (jpEntry is not null)
+                {
+                    _db.ExcludedJpCards.Remove(jpEntry);
+                }
+                await _db.SaveChangesAsync();
+                set.NotifyExclusionChanged();
+                StatusText = $"{set.Name} — {set.CompletionText}";
+                // Pas d'achievement : ne porte que sur la collection EN (voir project_japanese_sets).
+                return;
+            }
 
-        if (card.IsExcluded)
+            var entry = await _db.ExcludedCards.FindAsync(card.CardId);
+            if (card.IsExcluded)
+            {
+                if (entry is null)
+                    _db.ExcludedCards.Add(new ExcludedCard { CardId = card.CardId, SetId = card.SetId });
+            }
+            else if (entry is not null)
+            {
+                _db.ExcludedCards.Remove(entry);
+            }
+            await _db.SaveChangesAsync();
+            set.NotifyExclusionChanged();
+            StatusText = $"{set.Name} — {set.CompletionText}";
+
+            if (card.IsExcluded)
+            {
+                var excludedCount = await _db.ExcludedCards.CountAsync();
+                if (excludedCount >= 10) await AchievementService.CheckAsync("excluded_10", _db);
+            }
+        }
+        finally
         {
-            var excludedCount = await _db.ExcludedCards.CountAsync();
-            if (excludedCount >= 10) await AchievementService.CheckAsync("excluded_10", _db);
+            _cardWriteLock.Release();
         }
     }
 

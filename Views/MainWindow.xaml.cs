@@ -250,6 +250,15 @@ public partial class MainWindow : Window
             vm.SelectedSet.SelectedRarity = rarity;
     }
 
+    private void CatalogLanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (e.AddedItems.Count == 0 || e.AddedItems[0] is not ComboBoxItem item
+            || DataContext is not MainViewModel vm) return;
+
+        if ((string)item.Tag == "JP") vm.SelectJapaneseCatalogCommand.Execute(null);
+        else vm.SelectEnglishCatalogCommand.Execute(null);
+    }
+
     private async Task LoadVisibleCardImagesAsync(int batch)
     {
         if (DataContext is not MainViewModel vm || vm.SelectedSet is null) return;

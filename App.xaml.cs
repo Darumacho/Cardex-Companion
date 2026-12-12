@@ -111,6 +111,53 @@ public partial class App : Application
                 Quantity INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (CardId, Language))"); }
         catch { }
+        // Catalogue japonais — étape 1, consultation seule (voir project_japanese_sets). EnsureCreated
+        // ne crée les tables qu'à la toute première exécution (base inexistante) ; sur une base déjà
+        // existante (tous les utilisateurs actuels), ces CREATE TABLE IF NOT EXISTS sont le seul moyen
+        // d'ajouter de nouvelles tables, même motif que celles ci-dessus.
+        try { await db.Database.ExecuteSqlRawAsync(@"
+            CREATE TABLE IF NOT EXISTS CachedJpSets (
+                SetId TEXT PRIMARY KEY NOT NULL, Name TEXT NOT NULL DEFAULT '',
+                NameEn TEXT NOT NULL DEFAULT '',
+                Series TEXT NOT NULL DEFAULT '', Total INTEGER NOT NULL DEFAULT 0,
+                ReleaseDate TEXT NOT NULL DEFAULT '', LogoUrl TEXT NOT NULL DEFAULT '',
+                SymbolUrl TEXT NOT NULL DEFAULT '', CachedAt TEXT NOT NULL DEFAULT '',
+                StandardLegal INTEGER NOT NULL DEFAULT 0, ExpandedLegal INTEGER NOT NULL DEFAULT 0)"); }
+        catch { }
+        // NameEn ajouté après coup (voir project_japanese_sets) — ALTER TABLE nécessaire pour les
+        // bases où CachedJpSets existe déjà (CREATE TABLE IF NOT EXISTS ne touche pas une table déjà
+        // présente, même motif que toutes les autres colonnes ajoutées après coup dans ce fichier).
+        try { await db.Database.ExecuteSqlRawAsync("ALTER TABLE CachedJpSets ADD COLUMN NameEn TEXT NOT NULL DEFAULT ''"); } catch { }
+        try { await db.Database.ExecuteSqlRawAsync(@"
+            CREATE TABLE IF NOT EXISTS CachedJpCards (
+                CardId TEXT PRIMARY KEY NOT NULL, SetId TEXT NOT NULL DEFAULT '',
+                Name TEXT NOT NULL DEFAULT '', NameEn TEXT NOT NULL DEFAULT '',
+                Number TEXT NOT NULL DEFAULT '', ImageSmall TEXT, ImageLarge TEXT,
+                Rarity TEXT, Supertype TEXT, Types TEXT, SortOrder INTEGER NOT NULL DEFAULT 0)"); }
+        catch { }
+        // Étape 2 du catalogue japonais — suivi de possession (voir project_japanese_sets). Tables
+        // séparées des équivalents EN (OwnedCards/WantedCards/ExcludedCards/CardTags) plutôt qu'une
+        // réutilisation : certains SetId JP sont identiques à des SetId EN (ex. "neo1"), mieux vaut ne
+        // jamais dépendre de l'unicité des CardId entre les deux catalogues.
+        try { await db.Database.ExecuteSqlRawAsync(@"
+            CREATE TABLE IF NOT EXISTS OwnedJpCards (
+                CardId TEXT PRIMARY KEY NOT NULL, SetId TEXT NOT NULL DEFAULT '',
+                Quantity INTEGER NOT NULL DEFAULT 1, IsHolo INTEGER NOT NULL DEFAULT 0,
+                OwnedAt TEXT NOT NULL DEFAULT '')"); }
+        catch { }
+        try { await db.Database.ExecuteSqlRawAsync(@"
+            CREATE TABLE IF NOT EXISTS WantedJpCards (
+                CardId TEXT PRIMARY KEY NOT NULL, SetId TEXT NOT NULL DEFAULT '')"); }
+        catch { }
+        try { await db.Database.ExecuteSqlRawAsync(@"
+            CREATE TABLE IF NOT EXISTS ExcludedJpCards (
+                CardId TEXT PRIMARY KEY NOT NULL, SetId TEXT NOT NULL DEFAULT '')"); }
+        catch { }
+        try { await db.Database.ExecuteSqlRawAsync(@"
+            CREATE TABLE IF NOT EXISTS CardJpTags (
+                CardId TEXT NOT NULL PRIMARY KEY,
+                TagId  INTEGER NOT NULL)"); }
+        catch { }
 
         var settings = AppSettings.Load();
         var tcgService = new PokemonTcgService(settings.ApiKey);

@@ -11,6 +11,7 @@ namespace Cardex.Views;
 public partial class CardZoomWindow : Window
 {
     private readonly string _imageUrl = "";
+    private readonly string _fallbackUrl = "";
     private readonly ImageCacheService? _imageCache;
     private readonly string _cardId = "";
 
@@ -20,7 +21,7 @@ public partial class CardZoomWindow : Window
     // Une seule fenêtre de zoom par carte : on réactive celle déjà ouverte.
     private static readonly Dictionary<string, CardZoomWindow> _openWindows = new();
 
-    public static void ShowFor(string name, string number, string? rarity, string imageUrl, string cardId, ImageCacheService imageCache)
+    public static void ShowFor(string name, string number, string? rarity, string imageUrl, string fallbackUrl, string cardId, ImageCacheService imageCache)
     {
         if (_openWindows.TryGetValue(cardId, out var existing))
         {
@@ -28,16 +29,17 @@ public partial class CardZoomWindow : Window
             existing.Activate();
             return;
         }
-        var win = new CardZoomWindow(name, number, rarity, imageUrl, cardId, imageCache);
+        var win = new CardZoomWindow(name, number, rarity, imageUrl, fallbackUrl, cardId, imageCache);
         _openWindows[cardId] = win;
         win.Closed += (_, _) => _openWindows.Remove(cardId);
         win.Show();
     }
 
-    private CardZoomWindow(string name, string number, string? rarity, string imageUrl, string cardId, ImageCacheService imageCache)
+    private CardZoomWindow(string name, string number, string? rarity, string imageUrl, string fallbackUrl, string cardId, ImageCacheService imageCache)
     {
         InitializeComponent();
         _imageUrl = imageUrl;
+        _fallbackUrl = fallbackUrl;
         _imageCache = imageCache;
         _cardId = $"zoom_{cardId}";
 
@@ -66,6 +68,11 @@ public partial class CardZoomWindow : Window
     {
         if (_imageCache is null) return;
         var bmp = await _imageCache.GetFullResImageAsync(_imageUrl, _cardId);
+        // Pas de vraie image "large" pour ce set (ex. catalogue japonais) : l'URL "_hires" devinée
+        // n'existe pas (404) — on retombe sur l'image disponible (small) plutôt que de rester
+        // bloqué sur "Loading...".
+        if (bmp is null && _fallbackUrl != _imageUrl)
+            bmp = await _imageCache.GetFullResImageAsync(_fallbackUrl, $"{_cardId}_fallback");
         if (bmp is not null)
         {
             CardImage.Source = bmp;

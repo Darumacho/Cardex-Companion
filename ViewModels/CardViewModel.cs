@@ -20,6 +20,18 @@ public partial class CardViewModel : ObservableObject
     public string? Supertype { get; }
     public string? Subtypes { get; }
 
+    // Vrai pour les cartes du catalogue japonais — détermine quelles tables EN.../Jp... utiliser
+    // pour la persistance de la possession (voir MainViewModel.OnCardQuantityChangedAsync et
+    // consorts, étape 2 du catalogue japonais, [[project_japanese_sets]]).
+    public bool IsJapanese { get; }
+
+    // Clé de cache disque (ImageCacheService, fichiers nommés par cette clé) : plusieurs SetId JP
+    // sont identiques à des SetId EN (ex. "neo1" pour Neo Genesis, confirmé en direct sur l'API),
+    // mais pas forcément les CardId (numérotation parfois différente selon le set) — le préfixe
+    // "jp_" évite dans tous les cas une éventuelle réutilisation silencieuse d'une image EN déjà en
+    // cache pour une carte JP de même id (signalé par l'utilisateur sur le bloc "Neo").
+    private string ImageCacheKey => IsJapanese ? $"jp_{CardId}" : CardId;
+
     [ObservableProperty] private BitmapImage? _cardImage;
     [ObservableProperty] private bool _isLoadingImage;
     [ObservableProperty] private bool _isWanted;
@@ -169,7 +181,7 @@ public partial class CardViewModel : ObservableObject
         string imageUrl, string? imageLargeUrl, string? rarity, int quantity, bool isWanted, bool isExcluded,
         ImageCacheService imageCache, string? supertype = null, string? subtypes = null,
         IReadOnlyList<string>? trackedLanguages = null, Dictionary<string, int>? languageQuantities = null,
-        bool isHolo = false)
+        bool isHolo = false, bool isJapanese = false)
     {
         CardId = cardId;
         Name = name;
@@ -186,6 +198,7 @@ public partial class CardViewModel : ObservableObject
         _isExcluded = isExcluded;
         _isHolo = isHolo;
         _imageCache = imageCache;
+        IsJapanese = isJapanese;
 
         IsMultiLanguageMode = trackedLanguages is { Count: > 1 };
         if (IsMultiLanguageMode)
@@ -201,11 +214,15 @@ public partial class CardViewModel : ObservableObject
     [RelayCommand]
     private void ShowZoom()
     {
+        // Beaucoup de sets (notamment le catalogue japonais) n'ont pas de distinction small/large —
+        // ImageLargeUrl est alors null et le "_hires.png" deviné ci-dessous n'existe pas (convention
+        // propre à pokemontcg.io). CardZoomWindow retente avec ImageUrl (fallbackUrl) si le premier
+        // essai échoue, pour afficher l'image disponible en grand plutôt que de rester bloqué.
         var url = ImageLargeUrl
             ?? (ImageUrl.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
                 ? ImageUrl[..^4] + "_hires.png"
                 : ImageUrl);
-        Views.CardZoomWindow.ShowFor(Name, Number, Rarity, url, CardId, _imageCache);
+        Views.CardZoomWindow.ShowFor(Name, Number, Rarity, url, ImageUrl, ImageCacheKey, _imageCache);
     }
 
     [RelayCommand]
@@ -284,7 +301,7 @@ public partial class CardViewModel : ObservableObject
         IsLoadingImage = true;
         try
         {
-            CardImage = await _imageCache.GetImageAsync(ImageUrl, CardId);
+            CardImage = await _imageCache.GetImageAsync(ImageUrl, ImageCacheKey);
         }
         finally
         {
