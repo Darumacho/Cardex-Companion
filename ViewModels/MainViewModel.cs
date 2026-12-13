@@ -2845,10 +2845,26 @@ public partial class MainViewModel : ObservableObject
 
         var favoriteIds = (await _db.FavoriteSets.Select(f => f.SetId).ToListAsync()).ToHashSet();
         ApplyFavorites(favoriteIds);
-        await ApplyOwnedCountsAsync();
-        RefreshSpecialGroups();
-        await LoadWantedCardsAsync();
-        await LoadDuplicateCardsAsync();
+
+        // La synchro couvre maintenant aussi les tables Jp (voir CollectionSyncService) — sans ce
+        // branchement, un pull reçu pendant que IsJapaneseCatalog est actif resterait invisible
+        // (ApplyOwnedCountsAsync/LoadWantedCardsAsync lisent les tables EN) jusqu'à un aller-retour
+        // manuel de catalogue.
+        if (IsJapaneseCatalog)
+        {
+            await ApplyJpOwnedCountsAsync();
+            RefreshSpecialGroups();
+            await LoadJpWantedCardsAsync();
+            await LoadJpDuplicateCardsAsync();
+            await RefreshJpTagSectionsAsync();
+        }
+        else
+        {
+            await ApplyOwnedCountsAsync();
+            RefreshSpecialGroups();
+            await LoadWantedCardsAsync();
+            await LoadDuplicateCardsAsync();
+        }
         await LoadTagsAsync();
         await LoadAchievementsAsync();
 

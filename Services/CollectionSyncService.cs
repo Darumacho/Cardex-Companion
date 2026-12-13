@@ -90,7 +90,7 @@ public class CollectionSyncService
         try
         {
             var snapshot = JsonSerializer.Deserialize<CollectionSnapshot>(collectionJson, _json);
-            return snapshot?.OwnedCards?.Count ?? 0;
+            return (snapshot?.OwnedCards?.Count ?? 0) + (snapshot?.OwnedJpCards?.Count ?? 0);
         }
         catch
         {
@@ -116,7 +116,15 @@ public class CollectionSyncService
                 .Select(a => new SyncAchievement(a.Id, a.UnlockedAt)).ToList(),
             OwnedCardLanguages: (await _db.OwnedCardLanguages.ToListAsync())
                 .Select(l => new SyncOwnedCardLanguage(l.CardId, l.SetId, l.Language, l.Quantity)).ToList(),
-            TrackedLanguages: _settings.TrackedLanguages);
+            TrackedLanguages: _settings.TrackedLanguages,
+            OwnedJpCards: (await _db.OwnedJpCards.ToListAsync())
+                .Select(o => new SyncOwnedCard(o.CardId, o.SetId, o.Quantity, o.OwnedAt, o.IsHolo)).ToList(),
+            WantedJpCards: (await _db.WantedJpCards.ToListAsync())
+                .Select(w => new SyncSimpleCard(w.CardId, w.SetId)).ToList(),
+            ExcludedJpCards: (await _db.ExcludedJpCards.ToListAsync())
+                .Select(x => new SyncSimpleCard(x.CardId, x.SetId)).ToList(),
+            CardJpTags: (await _db.CardJpTags.ToListAsync())
+                .Select(ct => new SyncCardTag(ct.CardId, ct.TagId)).ToList());
 
         return JsonSerializer.Serialize(snapshot);
     }
@@ -134,6 +142,10 @@ public class CollectionSyncService
         await _db.CardTags.ExecuteDeleteAsync();
         await _db.Tags.ExecuteDeleteAsync();
         await _db.UnlockedAchievements.ExecuteDeleteAsync();
+        await _db.OwnedJpCards.ExecuteDeleteAsync();
+        await _db.WantedJpCards.ExecuteDeleteAsync();
+        await _db.ExcludedJpCards.ExecuteDeleteAsync();
+        await _db.CardJpTags.ExecuteDeleteAsync();
 
         // ExecuteDeleteAsync contourne le change tracker (DELETE direct en SQL) — toute entité
         // déjà suivie sur ces mêmes clés (ex: lue juste avant par BuildCollectionJsonAsync pour le
@@ -164,6 +176,18 @@ public class CollectionSyncService
         if (snapshot.OwnedCardLanguages?.Count > 0)
             _db.OwnedCardLanguages.AddRange(snapshot.OwnedCardLanguages.Select(l =>
                 new OwnedCardLanguage { CardId = l.CardId, SetId = l.SetId, Language = l.Language, Quantity = l.Quantity }));
+        if (snapshot.OwnedJpCards?.Count > 0)
+            _db.OwnedJpCards.AddRange(snapshot.OwnedJpCards.Select(o =>
+                new OwnedJpCard { CardId = o.CardId, SetId = o.SetId, Quantity = o.Quantity, OwnedAt = o.OwnedAt, IsHolo = o.IsHolo }));
+        if (snapshot.WantedJpCards?.Count > 0)
+            _db.WantedJpCards.AddRange(snapshot.WantedJpCards.Select(w =>
+                new WantedJpCard { CardId = w.CardId, SetId = w.SetId }));
+        if (snapshot.ExcludedJpCards?.Count > 0)
+            _db.ExcludedJpCards.AddRange(snapshot.ExcludedJpCards.Select(x =>
+                new ExcludedJpCard { CardId = x.CardId, SetId = x.SetId }));
+        if (snapshot.CardJpTags?.Count > 0)
+            _db.CardJpTags.AddRange(snapshot.CardJpTags.Select(ct =>
+                new CardJpTag { CardId = ct.CardId, TagId = ct.TagId }));
 
         await _db.SaveChangesAsync();
 
@@ -191,7 +215,15 @@ public record CollectionSnapshot(
     List<SyncCardTag>? CardTags,
     List<SyncAchievement>? UnlockedAchievements,
     List<SyncOwnedCardLanguage>? OwnedCardLanguages = null,
-    List<string>? TrackedLanguages = null);
+    List<string>? TrackedLanguages = null,
+    // Catalogue japonais (voir [[project_japanese_sets]]) — mêmes records que l'EN (formes
+    // identiques : OwnedJpCard/WantedJpCard/ExcludedJpCard/CardJpTag miroitent exactement
+    // OwnedCard/WantedCard/ExcludedCard/CardTag), FavoriteSets et Tags restent communs aux deux
+    // catalogues (déjà synchronisés ci-dessus, pas de duplication nécessaire).
+    List<SyncOwnedCard>? OwnedJpCards = null,
+    List<SyncSimpleCard>? WantedJpCards = null,
+    List<SyncSimpleCard>? ExcludedJpCards = null,
+    List<SyncCardTag>? CardJpTags = null);
 
 public record SyncOwnedCard(string CardId, string SetId, int Quantity, DateTime OwnedAt, bool IsHolo = false);
 public record SyncSimpleCard(string CardId, string SetId);
