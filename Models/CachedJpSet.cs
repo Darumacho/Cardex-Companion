@@ -12,10 +12,6 @@ public class CachedJpSet
     public string Name { get; set; } = "";
     public string NameEn { get; set; } = "";
     public string Series { get; set; } = "";
-
-    // Nom anglais si disponible (7 des 130 sets JP n'en ont pas encore, voir project_japanese_sets),
-    // sinon repli sur le nom natif.
-    public string DisplayName => string.IsNullOrEmpty(NameEn) ? Name : NameEn;
     public int Total { get; set; }
     public string ReleaseDate { get; set; } = "";
     public string LogoUrl { get; set; } = "";

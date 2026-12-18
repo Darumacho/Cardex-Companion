@@ -2053,20 +2053,33 @@
                 Padding="10,0">
             <Grid>
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
+                <!-- Le détail technique (message d'exception brut, parfois long) va dans le
+                     ToolTip de ce symbole plutôt que dans StatusText — sinon il écrase la barre de
+                     statut, voir LastErrorMessage côté ViewModel. -->
+                <TextBlock Grid.Column="0"
+                           Text="⚠"
+                           Foreground="#f1c40f"
+                           FontSize="12"
+                           Margin="0,0,6,0"
+                           VerticalAlignment="Center"
+                           Cursor="Help"
+                           ToolTip="{Binding LastErrorMessage}"
+                           Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}"/>
                 <!-- Tronqué avec "..." si trop long pour la place disponible (plutôt que de
                      chevaucher les boutons à droite) ; le message complet reste consultable au
                      survol via le ToolTip, qui lui ne tronque jamais. -->
-                <TextBlock Grid.Column="0"
+                <TextBlock Grid.Column="1"
                            Text="{Binding StatusText}"
                            ToolTip="{Binding StatusText}"
                            TextTrimming="CharacterEllipsis"
                            Foreground="{StaticResource BrushSubtext}"
                            FontSize="11"
                            VerticalAlignment="Center"/>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button VerticalAlignment="Center"
                             Command="{Binding SyncNowCommand}"
                             ToolTip="Sync collection with the Cardex mobile app (key in Settings → Sync)"

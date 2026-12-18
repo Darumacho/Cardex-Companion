@@ -101,6 +101,11 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _statsTeamMode = false;
     [ObservableProperty] private bool _showSetArtworkInSearch = false;
     [ObservableProperty] private bool _showLegalityCheck = true;
+    [ObservableProperty] private bool _showJapaneseNativeNames = false;
+    // Détail technique du dernier échec API (message d'exception brut) — affiché via un petit
+    // symbole ⚠ dans la barre de statut (ToolTip) plutôt que dans StatusText, qui reste court et
+    // lisible. Voir SetApiError/ClearApiError.
+    [ObservableProperty] private string? _lastErrorMessage;
     [ObservableProperty] private int  _totalOwnedCards;
     [ObservableProperty] private bool _isFavoritesSectionExpanded    = true;
     [ObservableProperty] private bool _isMyCollectionSectionExpanded = true;
@@ -242,6 +247,39 @@ public partial class MainViewModel : ObservableObject
     {
         _settings.ShowLegalityCheck = value;
         _settings.Save();
+    }
+
+    partial void OnShowJapaneseNativeNamesChanged(bool value)
+    {
+        _settings.ShowJapaneseNativeNames = value;
+        _settings.Save();
+        _ = RefreshJapaneseDisplayNamesAsync();
+    }
+
+    public bool HasError => !string.IsNullOrEmpty(LastErrorMessage);
+
+    partial void OnLastErrorMessageChanged(string? value) => OnPropertyChanged(nameof(HasError));
+
+    // Résout le nom à afficher pour le catalogue japonais : traduction anglaise fournie par
+    // l'API Cardex par défaut, ou nom natif japonais si ShowJapaneseNativeNames est activé (ou si
+    // aucune traduction n'est disponible côté API).
+    private string ResolveJpName(string nativeName, string? nameEn) =>
+        ShowJapaneseNativeNames || string.IsNullOrEmpty(nameEn) ? nativeName : nameEn;
+
+    // Recharge les libellés visibles quand on bascule l'option en cours de session, sans quoi le
+    // changement ne prendrait effet qu'au prochain redémarrage ou re-sélection manuelle du set.
+    private async Task RefreshJapaneseDisplayNamesAsync()
+    {
+        if (!IsJapaneseCatalog || IsBusy) return;
+
+        var selectedSetId = SelectedSet?.SetId;
+        await LoadJapaneseSetsAsync();
+
+        if (selectedSetId is not null)
+        {
+            var reselect = Series.SelectMany(s => s.Sets).FirstOrDefault(s => s.SetId == selectedSetId);
+            if (reselect is not null) await SelectSetAsync(reselect);
+        }
     }
 
     [RelayCommand] private void ToggleFavoritesSection()    => IsFavoritesSectionExpanded    = !IsFavoritesSectionExpanded;
@@ -426,7 +464,7 @@ public partial class MainViewModel : ObservableObject
         var setIds = cards.Select(c => c.SetId).Distinct().ToList();
         var setNames = await _db.CachedJpSets
             .Where(s => setIds.Contains(s.SetId))
-            .ToDictionaryAsync(s => s.SetId, s => string.IsNullOrEmpty(s.NameEn) ? s.Name : s.NameEn);
+            .ToDictionaryAsync(s => s.SetId, s => ResolveJpName(s.Name, s.NameEn));
 
         var ownedQty = await _db.OwnedJpCards
             .Where(o => cardIds.Contains(o.CardId))
@@ -443,7 +481,7 @@ public partial class MainViewModel : ObservableObject
             var section = new TagSectionViewModel(tag);
             foreach (var c in cards.Where(c => tagCardIds.Contains(c.CardId)))
                 section.Cards.Add(new SearchResultViewModel(
-                    c.CardId, string.IsNullOrEmpty(c.NameEn) ? c.Name : c.NameEn, c.Number, c.SetId,
+                    c.CardId, ResolveJpName(c.Name, c.NameEn), c.Number, c.SetId,
                     setNames.GetValueOrDefault(c.SetId, c.SetId),
                     c.ImageSmall ?? "", c.Rarity,
                     ownedQty.GetValueOrDefault(c.CardId),
@@ -517,6 +555,7 @@ public partial class MainViewModel : ObservableObject
         _statsTeamMode = _settings.StatsTeamMode;
         _showSetArtworkInSearch = _settings.ShowSetArtworkInSearch;
         _showLegalityCheck = _settings.ShowLegalityCheck;
+        _showJapaneseNativeNames = _settings.ShowJapaneseNativeNames;
         _isFavoritesSectionExpanded = _settings.HomeFavoritesExpanded;
         _isMyCollectionSectionExpanded = _settings.HomeMyCollectionExpanded;
         _isDuplicatesSectionExpanded = _settings.HomeDuplicatesExpanded;
@@ -793,7 +832,7 @@ public partial class MainViewModel : ObservableObject
             }
 
             BuildSeries(cachedJp.Select(s =>
-                new SetData(s.SetId, string.IsNullOrEmpty(s.NameEn) ? s.Name : s.NameEn, s.Total, s.Series,
+                new SetData(s.SetId, ResolveJpName(s.Name, s.NameEn), s.Total, s.Series,
                     s.ReleaseDate, s.LogoUrl, s.SymbolUrl, "jp")));
 
             StatusText = $"{cachedJp.Count} Japanese sets loaded.";
@@ -812,7 +851,8 @@ public partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            StatusText = $"Error loading Japanese sets — {ex.Message}";
+            StatusText = "Error loading Japanese sets";
+            LastErrorMessage = $"Error loading Japanese sets: {ex.Message}";
         }
         finally
         {
@@ -915,9 +955,8 @@ public partial class MainViewModel : ObservableObject
 
             if (allCached.Count == 0)
             {
-                StatusText = apiError is null
-                    ? "No sets found"
-                    : $"API unavailable and no local cache — check your connection";
+                StatusText = apiError is null ? "No sets found" : "API unavailable and no local cache — check your connection";
+                LastErrorMessage = apiError;
                 return;
             }
 
@@ -928,8 +967,9 @@ public partial class MainViewModel : ObservableObject
                 .Select(s => new TemplateSetEntry(s.ShortCode ?? "", s.PtcgoCode ?? s.SetId, s.Name, s.Series))
                 .ToList();
 
+            LastErrorMessage = apiError is not null ? $"Error refreshing sets from the API: {apiError}" : null;
             StatusText = apiError is not null
-                ? $"{allCached.Count} sets loaded from cache (API error: {apiError})"
+                ? $"{allCached.Count} sets loaded from cache"
                 : newCount > 0
                     ? $"{allCached.Count} sets loaded — {newCount} new"
                     : $"{allCached.Count} sets loaded";
@@ -954,7 +994,8 @@ public partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            StatusText = $"Error: {ex.Message}";
+            StatusText = "Error loading sets";
+            LastErrorMessage = $"Error loading sets: {ex.Message}";
         }
         finally
         {
@@ -1327,7 +1368,8 @@ public partial class MainViewModel : ObservableObject
                 }
                 catch (Exception ex)
                 {
-                    StatusText = $"Could not load {set.Name} — API error: {ex.Message}";
+                    StatusText = $"Could not load {set.Name}";
+                    LastErrorMessage = $"API error loading {set.Name}: {ex.Message}";
                     return;
                 }
             }
@@ -1339,7 +1381,8 @@ public partial class MainViewModel : ObservableObject
                 }
                 catch (Exception ex)
                 {
-                    StatusText = $"Could not load {set.Name} — API error: {ex.Message}";
+                    StatusText = $"Could not load {set.Name}";
+                    LastErrorMessage = $"API error loading {set.Name}: {ex.Message}";
                     return;
                 }
             }
@@ -1389,7 +1432,8 @@ public partial class MainViewModel : ObservableObject
                 }
                 catch (Exception ex)
                 {
-                    StatusText = $"Could not load {set.Name} — API error: {ex.Message}";
+                    StatusText = $"Could not load {set.Name}";
+                    LastErrorMessage = $"API error loading {set.Name}: {ex.Message}";
                     return;
                 }
             }
@@ -1399,7 +1443,8 @@ public partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            StatusText = $"Error: {ex.Message}";
+            StatusText = $"Could not load {set.Name}";
+            LastErrorMessage = $"Error loading {set.Name}: {ex.Message}";
         }
         finally
         {
@@ -1517,7 +1562,7 @@ public partial class MainViewModel : ObservableObject
             .ToDictionaryAsync(ct => ct.CardId, ct => ct.TagId);
 
         BuildCardViewModels(cached.Select(c =>
-            new CardData(c.CardId, string.IsNullOrEmpty(c.NameEn) ? c.Name : c.NameEn, c.Number, c.SetId,
+            new CardData(c.CardId, ResolveJpName(c.Name, c.NameEn), c.Number, c.SetId,
                 c.ImageSmall ?? "", c.ImageLarge, c.Rarity, Supertype: c.Supertype)),
             ownedMap, wantedIds, excludedIds, set, langMap, cardTagMap, holoIds, isJapanese: true);
 
@@ -1782,7 +1827,7 @@ public partial class MainViewModel : ObservableObject
         var setIds = cards.Select(c => c.SetId).Distinct().ToList();
         var setNames = await _db.CachedJpSets
             .Where(s => setIds.Contains(s.SetId))
-            .ToDictionaryAsync(s => s.SetId, s => string.IsNullOrEmpty(s.NameEn) ? s.Name : s.NameEn);
+            .ToDictionaryAsync(s => s.SetId, s => ResolveJpName(s.Name, s.NameEn));
 
         var ownedQty = await _db.OwnedJpCards
             .Where(o => wantedIds.Contains(o.CardId))
@@ -1791,7 +1836,7 @@ public partial class MainViewModel : ObservableObject
         WantedCards.Clear();
         foreach (var c in cards)
             WantedCards.Add(new SearchResultViewModel(
-                c.CardId, string.IsNullOrEmpty(c.NameEn) ? c.Name : c.NameEn, c.Number, c.SetId,
+                c.CardId, ResolveJpName(c.Name, c.NameEn), c.Number, c.SetId,
                 setNames.GetValueOrDefault(c.SetId, c.SetId),
                 c.ImageSmall ?? "", c.Rarity,
                 ownedQty.GetValueOrDefault(c.CardId),
@@ -1868,14 +1913,14 @@ public partial class MainViewModel : ObservableObject
         var setIds = cards.Select(c => c.SetId).Distinct().ToList();
         var setNames = await _db.CachedJpSets
             .Where(s => setIds.Contains(s.SetId))
-            .ToDictionaryAsync(s => s.SetId, s => string.IsNullOrEmpty(s.NameEn) ? s.Name : s.NameEn);
+            .ToDictionaryAsync(s => s.SetId, s => ResolveJpName(s.Name, s.NameEn));
 
         var qtyMap = dupes.ToDictionary(o => o.CardId, o => o.Quantity);
 
         DuplicateCards.Clear();
         foreach (var c in cards)
             DuplicateCards.Add(new SearchResultViewModel(
-                c.CardId, string.IsNullOrEmpty(c.NameEn) ? c.Name : c.NameEn, c.Number, c.SetId,
+                c.CardId, ResolveJpName(c.Name, c.NameEn), c.Number, c.SetId,
                 setNames.GetValueOrDefault(c.SetId, c.SetId),
                 c.ImageSmall ?? "", c.Rarity,
                 qtyMap.GetValueOrDefault(c.CardId),
@@ -2645,7 +2690,8 @@ public partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            StatusText = $"Restore failed — {ex.Message}";
+            StatusText = "Restore failed";
+            LastErrorMessage = $"Restore failed: {ex.Message}";
         }
     }
 
@@ -2697,7 +2743,8 @@ public partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            StatusText = $"Sync failed — {ex.Message}";
+            StatusText = "Sync failed";
+            LastErrorMessage = $"Sync failed: {ex.Message}";
         }
         finally
         {
@@ -2995,7 +3042,8 @@ public partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            StatusText = $"Export failed — {ex.Message}";
+            StatusText = "Export failed";
+            LastErrorMessage = $"Export failed: {ex.Message}";
         }
     }
 

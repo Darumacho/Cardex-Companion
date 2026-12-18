@@ -5,7 +5,7 @@
         x:Class="Cardex.Views.SettingsWindow"
         x:DataType="vm:MainViewModel"
         Title="Settings"
-        Width="520" Height="480"
+        Width="520" Height="540"
         WindowStartupLocation="CenterOwner"
         CanResize="False"
         Background="#1a1a2e"
@@ -213,6 +213,11 @@
 
                 <CheckBox IsChecked="{Binding ShowSetArtworkInSearch}"
                           Content="Show set artwork instead of icon in the sidebar"
+                          Foreground="#e0e0e0" FontSize="12" Cursor="Hand"
+                          Margin="0,10,0,0"/>
+
+                <CheckBox IsChecked="{Binding ShowJapaneseNativeNames}"
+                          Content="Show original Japanese names instead of English translations"
                           Foreground="#e0e0e0" FontSize="12" Cursor="Hand"
                           Margin="0,10,0,0"/>
 

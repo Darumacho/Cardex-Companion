@@ -14,6 +14,10 @@ public class AppSettings
     // montre l'icône par défaut dans la sidebar, cocher cette option bascule sur l'artwork.
     public bool ShowSetArtworkInSearch { get; set; } = false;
     public bool ShowLegalityCheck { get; set; } = true;
+    // Catalogue japonais (voir project_japanese_sets) : par défaut, les noms de sets/cartes affichés
+    // sont la traduction anglaise fournie par l'API Cardex (NameEn) quand elle existe — cette option
+    // force l'affichage du nom natif japonais à la place, même quand une traduction est disponible.
+    public bool ShowJapaneseNativeNames { get; set; } = false;
     public string AchievementSound { get; set; } = "xbox";
     public bool HomeFavoritesExpanded    { get; set; } = true;
     public bool HomeMyCollectionExpanded { get; set; } = true;
