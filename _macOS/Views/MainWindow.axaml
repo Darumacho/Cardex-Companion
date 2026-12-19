@@ -954,9 +954,9 @@
 
                         <!-- Duplicates + Wanted Cards + Tags -->
                         <Border Grid.Row="4" Background="{StaticResource BrushBg}">
-                            <!-- Doublons/Wanted/Tags ne portent que sur la collection EN (pas de
-                                 suivi de possession côté catalogue japonais, étape 1) — masqués en
-                                 mode JP via la 3e condition ci-dessous. -->
+                            <!-- Les collections Wanted/DuplicateCards/TagSections reflètent déjà
+                                 le catalogue actif (EN ou JP, voir LoadJapaneseSetsAsync) — pas
+                                 besoin de condition supplémentaire ici. -->
                             <Border.IsVisible>
                                 <MultiBinding Converter="{x:Static BoolConverters.And}">
                                     <Binding Path="GlobalSearch" Converter="{x:Static StringConverters.IsNullOrEmpty}"/>
@@ -1312,7 +1312,7 @@
                            FontSize="12"
                            Margin="0,0,6,0"
                            VerticalAlignment="Center"
-                           Cursor="Hand"
+                           Cursor="Help"
                            ToolTip.Tip="{Binding LastErrorMessage}"
                            IsVisible="{Binding HasError}"/>
                 <!-- Tronqué avec "..." si trop long pour la place disponible (plutôt que de
