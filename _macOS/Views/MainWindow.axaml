@@ -626,7 +626,7 @@
                          SelectEnglishCatalogCommand/SelectJapaneseCatalogCommand existantes. -->
                     <ComboBox x:Name="CatalogLanguageCombo"
                               Theme="{StaticResource DarkComboBoxStyle}"
-                              Width="44"
+                              Width="58"
                               SelectedIndex="0"
                               SelectionChanged="CatalogLanguageCombo_SelectionChanged"
                               Padding="6,4" Margin="2,0,0,0"

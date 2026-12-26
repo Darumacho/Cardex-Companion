@@ -4,12 +4,26 @@
         xmlns:vm="clr-namespace:Cardex.ViewModels"
         xmlns:conv="clr-namespace:Cardex.Converters"
         xmlns:views="clr-namespace:Cardex.Views"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="Cardex — Pokémon TCG Collection Companion"
         Width="1280" Height="800"
         MinWidth="900" MinHeight="600"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource BrushBg}"
         PreviewKeyDown="Window_PreviewKeyDown">
+
+    <!-- Chrome natif Windows remplacé par une barre de titre maison (voir le DockPanel/Border
+         "CustomTitleBar" juste en dessous) pour une fenêtre visuellement homogène avec le thème
+         sombre de l'app — CaptionHeight=0 supprime la zone de légende native (plus de bandeau clair
+         ni de boutons système par défaut) tout en gardant le redimensionnement par les bords
+         (ResizeBorderThickness) et le composeur Aero (snap, ombre). -->
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="0"
+                            ResizeBorderThickness="6"
+                            GlassFrameThickness="0"
+                            CornerRadius="0"
+                            UseAeroCaptionButtons="False"/>
+    </shell:WindowChrome.WindowChrome>
 
     <Window.InputBindings>
         <KeyBinding Gesture="Ctrl+E" Command="{Binding ExportCsvCommand}"/>
@@ -640,7 +654,76 @@
                 </Border>
             </Button>
         </DataTemplate>
+
+        <!-- Boutons de la barre de titre maison (voir CustomTitleBar ci-dessous) : fond transparent,
+             léger surlignage au survol — motif Windows 11 standard (gris pour réduire/agrandir,
+             rouge pour fermer). -->
+        <Style x:Key="TitleBarButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource BrushSubtext}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Width" Value="46"/>
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+            <Setter Property="FontSize" Value="10"/>
+            <Setter Property="Cursor" Value="Arrow"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#22ffffff"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="TitleBarCloseButtonStyle" TargetType="Button" BasedOn="{StaticResource TitleBarButtonStyle}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#e81123"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
+
+    <DockPanel LastChildFill="True">
+        <!-- Barre de titre maison : remplace le bandeau clair natif de Windows (voir WindowChrome
+             CaptionHeight="0" ci-dessus) par une bande à la couleur du thème, avec les boutons
+             système redessinés. Le glisser-déposer pour déplacer la fenêtre est géré en
+             code-behind (double-clic = maximiser/restaurer, comme la barre de titre native). -->
+        <Border x:Name="CustomTitleBar" DockPanel.Dock="Top" Height="32"
+                Background="{StaticResource BrushAccent}"
+                MouseLeftButtonDown="CustomTitleBar_MouseLeftButtonDown">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Button Style="{StaticResource TitleBarButtonStyle}" Content="&#xE921;"
+                            ToolTip="Minimize" Click="MinimizeButton_Click"/>
+                    <Button x:Name="MaximizeRestoreButton" Style="{StaticResource TitleBarButtonStyle}"
+                            Content="&#xE922;" ToolTip="Maximize" Click="MaximizeRestoreButton_Click"/>
+                    <Button Style="{StaticResource TitleBarCloseButtonStyle}" Content="&#xE8BB;"
+                            ToolTip="Close" Click="CloseButton_Click"/>
+                </StackPanel>
+            </Grid>
+        </Border>
 
     <Grid>
         <Grid.RowDefinitions>
@@ -745,23 +828,40 @@
                          project_japanese_sets). Un seul select plutôt que deux boutons séparés ;
                          le changement de sélection est géré en code-behind (voir
                          CatalogLanguageCombo_SelectionChanged) qui réutilise les commandes
-                         SelectEnglishCatalogCommand/SelectJapaneseCatalogCommand existantes. -->
+                         SelectEnglishCatalogCommand/SelectJapaneseCatalogCommand existantes.
+                         ItemsSource de simples strings ("EN"/"JP", posé en code-behind) + ItemTemplate
+                         plutôt qu'une Image directement en Content de chaque ComboBoxItem (voir
+                         incident 2026-12-26 : le drapeau apparaissait coupé/corrompu) — avec un Image
+                         en Content direct, WPF réutilise le MÊME élément visuel entre l'item de la
+                         liste déroulante et la zone affichée une fois sélectionné, ce qui corrompait
+                         son rendu. Un ItemTemplate fait générer une Image fraîche à chaque usage. -->
                     <ComboBox x:Name="CatalogLanguageCombo"
                               Style="{StaticResource DarkComboBoxStyle}"
-                              Width="44"
-                              SelectedIndex="0"
+                              Width="50"
                               SelectionChanged="CatalogLanguageCombo_SelectionChanged"
                               Padding="6,4" Margin="2,0,0,0"
                               VerticalContentAlignment="Center"
+                              HorizontalContentAlignment="Center"
                               ToolTip="Catalog language">
-                        <ComboBoxItem Tag="EN" ToolTip="English sets">
-                            <Image Source="/Assets/gb_flag.png" Width="18" Height="13"
-                                   Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
-                        </ComboBoxItem>
-                        <ComboBoxItem Tag="JP" ToolTip="Japanese sets (preview)">
-                            <Image Source="/Assets/jp_flag.png" Width="18" Height="13"
-                                   Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
-                        </ComboBoxItem>
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <Image Width="18" Height="13" Stretch="Uniform"
+                                       RenderOptions.BitmapScalingMode="HighQuality">
+                                    <Image.Style>
+                                        <Style TargetType="Image">
+                                            <Setter Property="Source" Value="/Assets/gb_flag.png"/>
+                                            <Setter Property="ToolTip" Value="English sets"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding}" Value="JP">
+                                                    <Setter Property="Source" Value="/Assets/jp_flag.png"/>
+                                                    <Setter Property="ToolTip" Value="Japanese sets (preview)"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Image.Style>
+                                </Image>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
                     </ComboBox>
                 </StackPanel>
                 <!-- Logo fills remaining space in DockPanel -->
@@ -2172,4 +2272,5 @@
             </Border>
         </Grid>
     </Grid>
+    </DockPanel>
 </Window>

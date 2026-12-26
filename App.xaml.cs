@@ -203,6 +203,7 @@ public partial class App : Application
         await SeedDbFromEmbeddedAsync(db);
         await SeedTcgdexFallbackAsync(db);
         await SeedCompletionCardsAsync(db);
+        await FixJpOwnershipContaminationAsync(db, cardexApiService, settings);
 
         // L'appel live à l'API Cardex (découverte + comblement) est coûteux (~20 requêtes réseau
         // pour les sets de secours) : on ne le refait qu'une fois par semaine plutôt qu'à chaque
@@ -219,6 +220,73 @@ public partial class App : Application
         await MainVm.LoadSetsAsync();
         await MainVm.CheckPendingSyncAsync();
         _ = MainVm.CheckForUpdateAsync();
+    }
+
+    // Historique (voir incident 2026-12-26, détecté côté mobile via l'export CSV puis confirmé ici
+    // sur la même donnée synchronisée) : des cartes JP ont été possédées via OwnedCards (EN) au lieu
+    // de OwnedJpCards, probablement par un chemin de code antérieur à la séparation complète EN/JP —
+    // invisibles de tout ce qui dépend de CachedCards (Stats, export CSV...) puisque leur SetId (ex.
+    // "PMCG1") n'existe tout simplement pas côté pokemontcg.io. Migre vers OwnedJpCards (ou supprime
+    // si déjà présent là-bas) une fois pour toutes, protégé par un flag settings.
+    private static async Task FixJpOwnershipContaminationAsync(AppDbContext db, CardexApiService cardexApi, AppSettings settings)
+    {
+        if (settings.JpOwnershipMigrated) return;
+        try
+        {
+            var orphans = await db.OwnedCards
+                .Where(o => !db.CachedCards.Any(c => c.CardId == o.CardId) && !db.CachedSets.Any(s => s.SetId == o.SetId))
+                .ToListAsync();
+
+            if (orphans.Count > 0)
+            {
+                var setIds = orphans.Select(o => o.SetId).Distinct().ToList();
+                var cachedJpSetIds = (await db.CachedJpCards.Select(c => c.SetId).Distinct().ToListAsync()).ToHashSet();
+                foreach (var setId in setIds.Where(id => !cachedJpSetIds.Contains(id)))
+                {
+                    try
+                    {
+                        var apiCards = await cardexApi.GetJpSetCardsAsync(setId);
+                        var order = 0;
+                        db.CachedJpCards.AddRange(apiCards.Select(c => new CachedJpCard
+                        {
+                            CardId = c.Id, SetId = setId, Name = c.Name, NameEn = c.NameEn ?? "", Number = c.Number,
+                            ImageSmall = c.ImageSmall, ImageLarge = c.ImageLarge, Rarity = c.Rarity,
+                            Supertype = c.Supertype,
+                            Types = c.Types is { Count: > 0 } ? string.Join(", ", c.Types) : null,
+                            SortOrder = order++
+                        }));
+                        await db.SaveChangesAsync();
+                    }
+                    catch { db.ChangeTracker.Clear(); }
+                }
+
+                var orphanCardIds = orphans.Select(o => o.CardId).ToList();
+                var confirmedJpCardIds = (await db.CachedJpCards
+                    .Where(c => orphanCardIds.Contains(c.CardId))
+                    .Select(c => c.CardId)
+                    .ToListAsync()).ToHashSet();
+                var existingJpOwned = (await db.OwnedJpCards.Select(o => o.CardId).ToListAsync()).ToHashSet();
+
+                foreach (var orphan in orphans.Where(o => confirmedJpCardIds.Contains(o.CardId)))
+                {
+                    if (!existingJpOwned.Contains(orphan.CardId))
+                        db.OwnedJpCards.Add(new OwnedJpCard
+                        {
+                            CardId = orphan.CardId, SetId = orphan.SetId, Quantity = orphan.Quantity,
+                            IsHolo = orphan.IsHolo, OwnedAt = orphan.OwnedAt
+                        });
+                    db.OwnedCards.Remove(orphan);
+                }
+                await db.SaveChangesAsync();
+            }
+
+            settings.JpOwnershipMigrated = true;
+            settings.Save();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"FixJpOwnershipContamination failed: {ex}");
+        }
     }
 
     private static async Task BackfillSupertypesAsync(AppDbContext db)

@@ -30,6 +30,43 @@ public partial class MainWindow : Window
         InitializeComponent();
         AchievementService.Unlocked += def =>
             Dispatcher.BeginInvoke(() => ShowAchievementToast(def));
+        StateChanged += (_, _) => UpdateMaximizeRestoreGlyph();
+
+        // ItemsSource posée ici plutôt qu'en <ComboBoxItem> XAML (voir commentaire XAML) — simples
+        // strings, le drapeau est entièrement dérivé par l'ItemTemplate.
+        CatalogLanguageCombo.ItemsSource = new[] { "EN", "JP" };
+        CatalogLanguageCombo.SelectedIndex = 0;
+    }
+
+    // Barre de titre maison (voir CustomTitleBar dans le XAML) : remplace le chrome natif
+    // (WindowChrome CaptionHeight="0") par ces quatre handlers + la bascule du glyphe ci-dessous.
+    private void CustomTitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount == 2)
+        {
+            ToggleMaximizeRestore();
+            return;
+        }
+        // Un double-clic déclenche deux MouseLeftButtonDown dont le premier appellerait DragMove()
+        // avant le second (ClickCount passe à 2) — sans ce garde, la fenêtre se mettrait à suivre
+        // la souris entre les deux clics au lieu de (dé)maximiser proprement.
+        try { DragMove(); } catch (InvalidOperationException) { /* bouton relâché entre-temps */ }
+    }
+
+    private void MinimizeButton_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void MaximizeRestoreButton_Click(object sender, RoutedEventArgs e) => ToggleMaximizeRestore();
+
+    private void ToggleMaximizeRestore() =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
+
+    // Glyphes Segoe MDL2 Assets : E922 = ChromeMaximize (carré), E923 = ChromeRestore (deux carrés).
+    private void UpdateMaximizeRestoreGlyph()
+    {
+        MaximizeRestoreButton.Content = WindowState == WindowState.Maximized ? "" : "";
+        MaximizeRestoreButton.ToolTip = WindowState == WindowState.Maximized ? "Restore" : "Maximize";
     }
 
     // Venant de la recherche globale avec une carte ciblée (voir MainViewModel.OpenSearchResultAsync)
@@ -252,10 +289,10 @@ public partial class MainWindow : Window
 
     private void CatalogLanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (e.AddedItems.Count == 0 || e.AddedItems[0] is not ComboBoxItem item
+        if (e.AddedItems.Count == 0 || e.AddedItems[0] is not string code
             || DataContext is not MainViewModel vm) return;
 
-        if ((string)item.Tag == "JP") vm.SelectJapaneseCatalogCommand.Execute(null);
+        if (code == "JP") vm.SelectJapaneseCatalogCommand.Execute(null);
         else vm.SelectEnglishCatalogCommand.Execute(null);
     }
 

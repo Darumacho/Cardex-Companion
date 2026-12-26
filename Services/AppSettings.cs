@@ -18,6 +18,10 @@ public class AppSettings
     // sont la traduction anglaise fournie par l'API Cardex (NameEn) quand elle existe — cette option
     // force l'affichage du nom natif japonais à la place, même quand une traduction est disponible.
     public bool ShowJapaneseNativeNames { get; set; } = false;
+    // Protège FixJpOwnershipContaminationAsync (App.xaml.cs) : certaines cartes JP ont été possédées
+    // via OwnedCards (EN) au lieu de OwnedJpCards par le passé (voir incident 2026-12-26) — migré
+    // une fois pour toutes par installation plutôt qu'à chaque démarrage.
+    public bool JpOwnershipMigrated { get; set; } = false;
     public string AchievementSound { get; set; } = "xbox";
     public bool HomeFavoritesExpanded    { get; set; } = true;
     public bool HomeMyCollectionExpanded { get; set; } = true;
