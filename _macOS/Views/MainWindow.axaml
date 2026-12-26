@@ -623,23 +623,34 @@
                          project_japanese_sets). Un seul select plutôt que deux boutons séparés ;
                          le changement de sélection est géré en code-behind (voir
                          CatalogLanguageCombo_SelectionChanged) qui réutilise les commandes
-                         SelectEnglishCatalogCommand/SelectJapaneseCatalogCommand existantes. -->
+                         SelectEnglishCatalogCommand/SelectJapaneseCatalogCommand existantes.
+                         ItemsSource de simples strings ("EN"/"JP", posé en code-behind) + ItemTemplate,
+                         comme côté WPF (incident 2026-12-26) : avec une Image en Content direct d'un
+                         ComboBoxItem, Avalonia ne peut pas l'afficher à deux endroits à la fois et
+                         rend la zone sélectionnée via un VisualBrush de l'item de la liste — un
+                         ItemTemplate génère une Image fraîche pour chaque usage. -->
                     <ComboBox x:Name="CatalogLanguageCombo"
                               Theme="{StaticResource DarkComboBoxStyle}"
                               Width="58"
-                              SelectedIndex="0"
                               SelectionChanged="CatalogLanguageCombo_SelectionChanged"
                               Padding="6,4" Margin="2,0,0,0"
                               VerticalContentAlignment="Center"
+                              HorizontalContentAlignment="Center"
                               ToolTip.Tip="Catalog language">
-                        <ComboBoxItem Tag="EN" ToolTip.Tip="English sets">
-                            <Image Source="avares://Cardex/Assets/gb_flag.png" Width="18" Height="13"
-                                   Stretch="Uniform" RenderOptions.BitmapInterpolationMode="HighQuality"/>
-                        </ComboBoxItem>
-                        <ComboBoxItem Tag="JP" ToolTip.Tip="Japanese sets (preview)">
-                            <Image Source="avares://Cardex/Assets/jp_flag.png" Width="18" Height="13"
-                                   Stretch="Uniform" RenderOptions.BitmapInterpolationMode="HighQuality"/>
-                        </ComboBoxItem>
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <Panel>
+                                    <Image Source="avares://Cardex/Assets/gb_flag.png" Width="18" Height="13"
+                                           Stretch="Uniform" RenderOptions.BitmapInterpolationMode="HighQuality"
+                                           ToolTip.Tip="English sets"
+                                           IsVisible="{Binding Converter={x:Static ObjectConverters.NotEqual}, ConverterParameter=JP}"/>
+                                    <Image Source="avares://Cardex/Assets/jp_flag.png" Width="18" Height="13"
+                                           Stretch="Uniform" RenderOptions.BitmapInterpolationMode="HighQuality"
+                                           ToolTip.Tip="Japanese sets (preview)"
+                                           IsVisible="{Binding Converter={x:Static ObjectConverters.Equal}, ConverterParameter=JP}"/>
+                                </Panel>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
                     </ComboBox>
                 </StackPanel>
                 <!-- Logo fills remaining space in DockPanel -->

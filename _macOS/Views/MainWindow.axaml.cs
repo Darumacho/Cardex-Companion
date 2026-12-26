@@ -33,6 +33,11 @@ public partial class MainWindow : Window
             Dispatcher.UIThread.Post(() => ShowAchievementToast(def));
         // Équivalent du PreviewKeyDown WPF : phase tunnel, avant les contrôles enfants.
         AddHandler(KeyDownEvent, Window_PreviewKeyDown, RoutingStrategies.Tunnel);
+
+        // ItemsSource posée ici plutôt qu'en <ComboBoxItem> XAML (voir commentaire XAML) — simples
+        // strings, le drapeau est entièrement dérivé par l'ItemTemplate.
+        CatalogLanguageCombo.ItemsSource = new[] { "EN", "JP" };
+        CatalogLanguageCombo.SelectedIndex = 0;
     }
 
     private void ShowAchievementToast(AchievementDef def)
@@ -223,10 +228,10 @@ public partial class MainWindow : Window
 
     private void CatalogLanguageCombo_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (e.AddedItems.Count == 0 || e.AddedItems[0] is not ComboBoxItem item
+        if (e.AddedItems.Count == 0 || e.AddedItems[0] is not string code
             || DataContext is not MainViewModel vm) return;
 
-        if ((string)item.Tag! == "JP") vm.SelectJapaneseCatalogCommand.Execute(null);
+        if (code == "JP") vm.SelectJapaneseCatalogCommand.Execute(null);
         else vm.SelectEnglishCatalogCommand.Execute(null);
     }
 
