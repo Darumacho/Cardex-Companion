@@ -86,9 +86,23 @@ public class PokeSpriteService
     private async Task<string?> TryFetchAsync(string slug)
     {
         if (string.IsNullOrWhiteSpace(slug)) return null;
+
+        var json = await TryGetPokemonJsonAsync(slug);
+        if (json is null)
+        {
+            // Quelques espèces (Deoxys, Wormadam, Giratina, Shaymin...) n'ont pas de ressource
+            // "pokemon" portant le nom brut de l'espèce — seules leurs formes existent (ex.
+            // "deoxys-normal", pas "deoxys"), d'où un sprite manquant dans l'équipe favoris pour ces
+            // Pokémon (retour utilisateur du 2026-12-28). On retombe sur pokemon-species, qui liste
+            // toujours la variété par défaut, pour retrouver le bon nom de ressource "pokemon".
+            var defaultVariety = await ResolveDefaultVarietySlugAsync(slug);
+            if (defaultVariety is not null)
+                json = await TryGetPokemonJsonAsync(defaultVariety);
+        }
+        if (json is null) return null;
+
         try
         {
-            var json = await _http.GetStringAsync($"pokemon/{slug}");
             using var doc = JsonDocument.Parse(json);
             var sprites = doc.RootElement.GetProperty("sprites");
 
@@ -99,6 +113,28 @@ public class PokeSpriteService
             }
         }
         catch { /* best-effort — nom non reconnu ou API indisponible */ }
+        return null;
+    }
+
+    private async Task<string?> TryGetPokemonJsonAsync(string slug)
+    {
+        try { return await _http.GetStringAsync($"pokemon/{slug}"); }
+        catch { return null; }
+    }
+
+    private async Task<string?> ResolveDefaultVarietySlugAsync(string slug)
+    {
+        try
+        {
+            var json = await _http.GetStringAsync($"pokemon-species/{slug}");
+            using var doc = JsonDocument.Parse(json);
+            foreach (var variety in doc.RootElement.GetProperty("varieties").EnumerateArray())
+            {
+                if (variety.GetProperty("is_default").GetBoolean())
+                    return variety.GetProperty("pokemon").GetProperty("name").GetString();
+            }
+        }
+        catch { /* best-effort */ }
         return null;
     }
 

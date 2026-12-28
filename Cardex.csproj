@@ -3,7 +3,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net9.0-windows</TargetFramework>
-    <Version>4.1.0</Version>
+    <Version>5.0.0</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
@@ -40,10 +40,16 @@
     <EmbeddedResource Include="SeedData\tcgdex_sets.json" LogicalName="Cardex.SeedData.tcgdex_sets.json" />
     <EmbeddedResource Include="SeedData\tcgdex_cards.json" LogicalName="Cardex.SeedData.tcgdex_cards.json" />
     <EmbeddedResource Include="SeedData\tcgdex_completion_cards.json" LogicalName="Cardex.SeedData.tcgdex_completion_cards.json" />
+    <EmbeddedResource Include="SeedData\pokedex.json" LogicalName="Cardex.SeedData.pokedex.json" />
+    <Resource Include="Assets\PokedexSprites\**\*" Condition="Exists('Assets\PokedexSprites')" />
+    <Resource Include="Assets\PokedexGenSprites\**\*" Condition="Exists('Assets\PokedexGenSprites')" />
+    <Resource Include="Assets\Types\**\*" Condition="Exists('Assets\Types')" />
+    <Resource Include="Assets\PokedexOwned.png" />
     <Resource Include="Assets\cardmarket.png" />
     <Resource Include="Assets\tcgplayer.png" />
     <Resource Include="Assets\HomeIcon.png" />
     <Resource Include="Assets\DeckbuilderIcon.png" />
+    <Resource Include="Assets\DexIcon.png" />
     <Resource Include="Assets\SettingsIcon.png" />
     <Resource Include="Assets\gb_flag.png" />
     <Resource Include="Assets\jp_flag.png" />

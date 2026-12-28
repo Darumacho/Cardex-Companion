@@ -22,6 +22,9 @@ public class AppSettings
     // via OwnedCards (EN) au lieu de OwnedJpCards par le passé (voir incident 2026-12-26) — migré
     // une fois pour toutes par installation plutôt qu'à chaque démarrage.
     public bool JpOwnershipMigrated { get; set; } = false;
+    // Pokédex, section "Game Sprites" (voir PokedexWindow.xaml) : si activé, joue le GIF animé
+    // quand il existe pour la génération affichée (II-V seulement) au lieu du sprite statique.
+    public bool PokedexAnimatedSprites { get; set; } = false;
     public string AchievementSound { get; set; } = "xbox";
     public bool HomeFavoritesExpanded    { get; set; } = true;
     public bool HomeMyCollectionExpanded { get; set; } = true;

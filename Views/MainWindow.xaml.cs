@@ -47,6 +47,23 @@ public partial class MainWindow : Window
             ToggleMaximizeRestore();
             return;
         }
+
+        if (WindowState == WindowState.Maximized)
+        {
+            // DragMove() seul ne fait rien sur une fenêtre maximisée — contrairement à la barre de
+            // titre native (qui restaure automatiquement la fenêtre sous le curseur au premier
+            // mouvement), ce comportement n'existe pas avec le chrome personnalisé (CaptionHeight=0)
+            // et doit être reproduit à la main : on restaure la fenêtre en gardant le curseur au
+            // même point relatif sur la largeur, puis on laisse DragMove() prendre le relais.
+            var screenPos = PointToScreen(e.GetPosition(this));
+            var ratio = e.GetPosition(this).X / ActualWidth;
+            var restoreWidth = RestoreBounds.Width;
+
+            WindowState = WindowState.Normal;
+            Left = screenPos.X - restoreWidth * ratio;
+            Top = screenPos.Y - CustomTitleBar.ActualHeight / 2;
+        }
+
         // Un double-clic déclenche deux MouseLeftButtonDown dont le premier appellerait DragMove()
         // avant le second (ClickCount passe à 2) — sans ce garde, la fenêtre se mettrait à suivre
         // la souris entre les deux clics au lieu de (dé)maximiser proprement.

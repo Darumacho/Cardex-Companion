@@ -52,6 +52,19 @@ public static class AchievementService
         new("geeta_team",       "❓", "Who are you again ???",                  "Own at least one card of each Pokémon from Geeta's team",     IsSecret: true,            Icon: "gen9_champion.png"),
         new("full_deck",        "🃏", "Ready to Battle",                        "Save a complete 60-card deck",                                                          Icon: "full_deck.png"),
         new("five_full_decks",  "🏆", "Deck Master",                            "Save 5 complete 60-card decks",                                                         Icon: "five_full_deck.png"),
+
+        // Complétion Pokédex (un par génération + un pour les 1025 espèces) — voir
+        // MainViewModel.CheckPokedexAchievementsAsync.
+        new("dex_1",            "🔬", "Making Prof. Oak proud",                 "Own at least one card of every Generation I Pokémon",                                  Icon: "dex_1.png"),
+        new("dex_2",            "🧪", "Prof. Elm approves",                     "Own at least one card of every Generation II Pokémon",                                 Icon: "dex_2.png"),
+        new("dex_3",            "🌴", "Do it for Prof. Birch",                  "Own at least one card of every Generation III Pokémon",                                Icon: "dex_3.png"),
+        new("dex_4",            "🪨", "Nods from Prof. Rowan",                  "Own at least one card of every Generation IV Pokémon",                                 Icon: "dex_4.png"),
+        new("dex_5",            "🌲", "Juniper ? I hardly know her",            "Own at least one card of every Generation V Pokémon",                                  Icon: "dex_5.png"),
+        new("dex_6",            "🍁", "Sycamore mi amor",                       "Own at least one card of every Generation VI Pokémon",                                 Icon: "dex_6.png"),
+        new("dex_7",            "🌺", "Rizzin' Prof. Kukui",                    "Own at least one card of every Generation VII Pokémon",                                Icon: "dex_7.png"),
+        new("dex_8",            "🌼", "Magnolia Forever",                       "Own at least one card of every Generation VIII Pokémon",                               Icon: "dex_8.png"),
+        new("dex_9",            "⏳", "Time Paradox has been solved !",         "Own at least one card of every Generation IX Pokémon",                                 Icon: "dex_9.png"),
+        new("dex_complete",     "👑", "True Pokémaster",                        "Own at least one card of every Pokémon in the national Pokédex",                        Icon: "dex_complete.png"),
     };
 
     public static event Action<AchievementDef>? Unlocked;
