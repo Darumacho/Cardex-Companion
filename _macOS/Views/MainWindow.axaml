@@ -555,7 +555,7 @@
         </Style>
     </Window.Styles>
 
-    <Grid RowDefinitions="Auto,Auto,*,Auto,28" ColumnDefinitions="280,*">
+    <Grid RowDefinitions="Auto,Auto,*,Auto,28" ColumnDefinitions="320,*">
 
         <!-- ===== BANNIÈRE MISE À JOUR ===== -->
         <Border Grid.Row="0" Grid.ColumnSpan="2"
@@ -616,6 +616,15 @@
                             Classes="deckTab"
                             Classes.active="{Binding IsDeckBuilderTabActive}">
                         <Image Source="avares://Cardex/Assets/DeckbuilderIcon.png" Width="20" Height="20"
+                               RenderOptions.BitmapInterpolationMode="HighQuality"/>
+                    </Button>
+                    <!-- Ouvre la fenêtre Pokédex (voir PokedexWindow.axaml, project_cardwatcher). -->
+                    <Button ToolTip.Tip="Pokédex"
+                            Command="{Binding ToggleDexCommand}"
+                            Padding="6,4" Margin="2,0,0,0"
+                            VerticalContentAlignment="Center"
+                            Theme="{StaticResource SetButtonStyle}">
+                        <Image Source="avares://Cardex/Assets/DexIcon.png" Width="20" Height="20"
                                RenderOptions.BitmapInterpolationMode="HighQuality"/>
                     </Button>
                     <!-- Toggle de catalogue EN/JP — bascule la sidebar/zone principale entre sets

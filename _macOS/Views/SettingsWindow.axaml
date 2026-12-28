@@ -481,7 +481,15 @@
 
         <!-- ===== ONGLET ACHIEVEMENTS ===== -->
         <TabItem Header="Achievements">
-            <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="24,20,24,16">
+            <DockPanel Margin="24,20,24,16">
+                <!-- Les cartes japonaises sont suivies dans une table séparée (OwnedJpCards) et ne
+                     comptent pour aucun achievement ni les Stats (voir project_japanese_sets) —
+                     signalé ici pour que ça ne passe pas pour un oubli/bug (retour utilisateur du
+                     2026-12-28). -->
+                <TextBlock DockPanel.Dock="Top" Margin="0,0,0,12" TextWrapping="Wrap" FontSize="12"
+                           FontStyle="Italic" Foreground="#9a9ab0"
+                           Text="Note: Japanese cards are not yet counted towards achievements or stats."/>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <ItemsControl ItemsSource="{Binding Achievements}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:AchievementViewModel">
@@ -519,6 +527,7 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </ScrollViewer>
+            </DockPanel>
         </TabItem>
 
         <!-- ===== ONGLET STATS ===== -->

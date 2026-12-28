@@ -1,0 +1,489 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Cardex.ViewModels"
+        xmlns:models="using:Cardex.Models"
+        xmlns:conv="using:Cardex.Converters"
+        xmlns:p="using:Cardex.Platform"
+        x:Class="Cardex.Views.PokedexWindow"
+        x:DataType="vm:PokedexViewModel"
+        Title="Pokédex"
+        Width="1400" Height="800"
+        MinWidth="980" MinHeight="560"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BrushBg}"
+        Foreground="{StaticResource BrushText}">
+
+    <!-- Portage de Views/PokedexWindow.xaml (WPF). Écarts volontaires :
+         - Mise en page : la grille (colonne de gauche) s'étire au lieu d'une largeur fixe de 1258 px
+           (MinWidth WPF 1650 px > largeur d'écran d'un MacBook), le volet de détail garde 420 px.
+         - Images : p:PokedexImage.Source au lieu de Source="{Binding ...}" (chaînes "/Assets/..." ou
+           URL, voir Platform/PokedexImage.cs, qui remplace aussi GifImageBehavior).
+         - MouseBinding WPF -> Button BareButtonStyle ; DataContext="{Binding SelectedEntry}" ->
+           ContentControl + DataTemplate typé (liaisons compilées).
+         - Surbrillance de l'onglet actif : Border de fond dont IsVisible suit EqualsMultiConverter
+           (pas de DataTrigger en Avalonia). -->
+
+    <Window.Resources>
+        <conv:EqualsMultiConverter x:Key="EqualsConverter"/>
+        <conv:HexToBrushConverter x:Key="HexToBrush"/>
+    </Window.Resources>
+
+    <Window.DataTemplates>
+        <!-- Nœud de chaîne d'évolution, auto-référencé pour supporter les ramifications (ex. Évoli) :
+             chaque enfant affiche sa condition puis se redessine via ce même template (résolu par
+             type via ContentControl). Cliquer un nœud navigue vers cette espèce, même non possédée. -->
+        <DataTemplate x:DataType="models:PokedexEvolutionNode">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Top">
+                <Button Theme="{StaticResource BareButtonStyle}" Width="72" VerticalAlignment="Top"
+                        Command="{Binding $parent[Window].((vm:PokedexViewModel)DataContext).SelectByNumberCommand}"
+                        CommandParameter="{Binding Number}">
+                    <StackPanel>
+                        <Image Width="56" Height="56" HorizontalAlignment="Center"
+                               RenderOptions.BitmapInterpolationMode="HighQuality"
+                               p:PokedexImage.Source="{Binding SpritePath}"/>
+                        <TextBlock Text="{Binding Name}" FontSize="10" Foreground="{StaticResource BrushText}"
+                                   HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Button>
+                <ItemsControl ItemsSource="{Binding Children}" VerticalAlignment="Center" Margin="2,0,0,0">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="models:PokedexEvolutionNode">
+                            <StackPanel Orientation="Horizontal" Margin="0,4">
+                                <StackPanel VerticalAlignment="Center" Width="56" Margin="0,0,2,0">
+                                    <TextBlock Text="→" FontSize="14" Foreground="{StaticResource BrushSubtext}"
+                                               HorizontalAlignment="Center"/>
+                                    <TextBlock Text="{Binding Condition}" FontSize="9"
+                                               Foreground="{StaticResource BrushSubtext}"
+                                               TextAlignment="Center" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <ContentControl Content="{Binding}"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </DataTemplate>
+    </Window.DataTemplates>
+
+    <Grid ColumnDefinitions="*,420">
+
+        <!-- ===== GRILLE ===== -->
+        <DockPanel Grid.Column="0">
+            <Border DockPanel.Dock="Top" Background="{StaticResource BrushAccent}" Padding="14,10">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Pokédex" FontSize="16" FontWeight="Bold"
+                                   Foreground="{StaticResource BrushText}"/>
+                        <TextBlock Foreground="{StaticResource BrushSubtext}" FontSize="12"
+                                   Margin="10,0,0,0" VerticalAlignment="Bottom">
+                            <Run Text="{Binding OwnedCount}"/><Run Text=" / "/><Run Text="{Binding TotalCount}"/><Run Text=" species caught"/>
+                        </TextBlock>
+                    </StackPanel>
+
+                    <!-- Recherche + filtres cumulatifs. Type/Génération : choix multiples via un menu
+                         déroulant de cases à cocher (voir FilterOption dans PokedexViewModel). -->
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                        <Panel Width="200" Margin="0,0,8,0">
+                            <TextBox Text="{Binding SearchText}"
+                                     Theme="{StaticResource DarkTextBoxStyle}"
+                                     FontSize="12"/>
+                            <TextBlock Text="Search name or #..."
+                                       Foreground="{StaticResource BrushSubtext}"
+                                       FontSize="12" IsHitTestVisible="False"
+                                       Margin="10,0,0,0" VerticalAlignment="Center"
+                                       IsVisible="{Binding SearchText, Converter={x:Static StringConverters.IsNullOrEmpty}}"/>
+                        </Panel>
+
+                        <Panel Width="150" Margin="0,0,8,0">
+                            <ToggleButton x:Name="TypeFilterToggle" Theme="{StaticResource ToggleButtonStyle}"
+                                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" FontSize="11">
+                                <TextBlock Text="{Binding TypeFilterSummary}" TextTrimming="CharacterEllipsis"/>
+                            </ToggleButton>
+                            <Popup IsOpen="{Binding #TypeFilterToggle.IsChecked, Mode=TwoWay}"
+                                   PlacementTarget="{Binding #TypeFilterToggle}"
+                                   Placement="Bottom" IsLightDismissEnabled="True">
+                                <Border Background="{StaticResource BrushPanel}" BorderBrush="{StaticResource BrushAccent}"
+                                        BorderThickness="1" CornerRadius="4" MinWidth="150" MaxHeight="280" Margin="0,2,0,0">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="4">
+                                        <ItemsControl ItemsSource="{Binding TypeOptions}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:FilterOption">
+                                                    <CheckBox Content="{Binding Name}" IsChecked="{Binding IsSelected}"
+                                                              Padding="6,3" Margin="2" Foreground="{StaticResource BrushText}"/>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Panel>
+
+                        <Panel Width="170">
+                            <ToggleButton x:Name="GenFilterToggle" Theme="{StaticResource ToggleButtonStyle}"
+                                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" FontSize="11">
+                                <TextBlock Text="{Binding GenerationFilterSummary}" TextTrimming="CharacterEllipsis"/>
+                            </ToggleButton>
+                            <Popup IsOpen="{Binding #GenFilterToggle.IsChecked, Mode=TwoWay}"
+                                   PlacementTarget="{Binding #GenFilterToggle}"
+                                   Placement="Bottom" IsLightDismissEnabled="True">
+                                <Border Background="{StaticResource BrushPanel}" BorderBrush="{StaticResource BrushAccent}"
+                                        BorderThickness="1" CornerRadius="4" MinWidth="170" MaxHeight="280" Margin="0,2,0,0">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="4">
+                                        <ItemsControl ItemsSource="{Binding GenerationOptions}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:FilterOption">
+                                                    <CheckBox Content="{Binding Name}" IsChecked="{Binding IsSelected}"
+                                                              Padding="6,3" Margin="2" Foreground="{StaticResource BrushText}"/>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Panel>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Vignette grille : sprite si possédé, sinon un simple "?" (voir PokedexViewModel) -->
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding FilteredEntries}" Margin="8">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel Orientation="Horizontal"/>
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:PokedexEntryViewModel">
+                            <Button Theme="{StaticResource BareButtonStyle}" Margin="5"
+                                    Command="{Binding $parent[Window].((vm:PokedexViewModel)DataContext).SelectEntryCommand}"
+                                    CommandParameter="{Binding}">
+                                <Border Width="92" CornerRadius="6" Padding="6,8"
+                                        Background="{StaticResource BrushPanel}">
+                                    <StackPanel>
+                                        <Panel Height="64">
+                                            <Image Width="64" Height="64"
+                                                   RenderOptions.BitmapInterpolationMode="HighQuality"
+                                                   IsVisible="{Binding IsOwned}"
+                                                   p:PokedexImage.Source="{Binding SpritePath}"/>
+                                            <TextBlock Text="?" FontSize="28" FontWeight="Bold"
+                                                       Foreground="{StaticResource BrushSubtext}"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                       IsVisible="{Binding IsUnowned}"/>
+                                        </Panel>
+                                        <TextBlock Text="{Binding DisplayNumber}" Foreground="{StaticResource BrushSubtext}"
+                                                   FontSize="10" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                            <Image Width="12" Height="12" Margin="0,0,3,0" VerticalAlignment="Center"
+                                                   RenderOptions.BitmapInterpolationMode="HighQuality"
+                                                   IsVisible="{Binding IsOwned}"
+                                                   p:PokedexImage.Source="/Assets/PokedexOwned.png"/>
+                                            <TextBlock Text="{Binding Name}" Foreground="{StaticResource BrushText}"
+                                                       FontSize="11" FontWeight="SemiBold"
+                                                       TextTrimming="CharacterEllipsis" TextAlignment="Center"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </DockPanel>
+
+        <!-- ===== VOLET DÉTAIL ===== -->
+        <Border Grid.Column="1" Background="{StaticResource BrushPanel}"
+                BorderBrush="{StaticResource BrushAccent}" BorderThickness="1,0,0,0">
+            <Panel>
+                <TextBlock Text="Select a Pokémon to see its details"
+                           Foreground="{StaticResource BrushSubtext}" FontSize="12"
+                           TextWrapping="Wrap" TextAlignment="Center"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                           Margin="24"
+                           IsVisible="{Binding NoSelection}"/>
+
+                <ScrollViewer VerticalScrollBarVisibility="Auto" IsVisible="{Binding HasSelection}">
+                    <StackPanel Margin="20">
+                        <!-- Illustration (portée par PokedexViewModel, pas par l'entrée sélectionnée) -->
+                        <Panel Height="200">
+                            <Image Source="{Binding SelectedArtwork}" Stretch="Uniform"
+                                   RenderOptions.BitmapInterpolationMode="HighQuality"
+                                   IsVisible="{Binding HasArtwork}"/>
+                            <TextBlock Text="?" FontSize="72" FontWeight="Bold"
+                                       Foreground="{StaticResource BrushSubtext}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       IsVisible="{Binding ShowUnknownPlaceholder}"/>
+                        </Panel>
+
+                        <ContentControl Content="{Binding SelectedEntry}">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate x:DataType="vm:PokedexEntryViewModel">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding DisplayNumber}" Foreground="{StaticResource BrushSubtext}"
+                                                   FontSize="12" HorizontalAlignment="Center" Margin="0,10,0,0"/>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                            <Image Width="18" Height="18" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                   RenderOptions.BitmapInterpolationMode="HighQuality"
+                                                   IsVisible="{Binding IsOwned}"
+                                                   p:PokedexImage.Source="/Assets/PokedexOwned.png"/>
+                                            <TextBlock Text="{Binding Name}" Foreground="{StaticResource BrushText}"
+                                                       FontSize="22" FontWeight="Bold"/>
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding Entry.Genus}" Foreground="{StaticResource BrushSubtext}"
+                                                   FontSize="12" HorizontalAlignment="Center" Margin="0,2,0,0"
+                                                   IsVisible="{Binding IsOwned}"/>
+                                        <TextBlock Text="{Binding OwnedCountText}" Foreground="{StaticResource BrushSubtext}"
+                                                   FontSize="11" FontStyle="Italic" HorizontalAlignment="Center" Margin="0,2,0,10"
+                                                   IsVisible="{Binding IsOwned}"/>
+
+                                        <ItemsControl ItemsSource="{Binding TypeIconPaths}" HorizontalAlignment="Center"
+                                                      IsVisible="{Binding IsOwned}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <StackPanel Orientation="Horizontal"/>
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="x:String">
+                                                    <Image Height="26" Margin="3,0"
+                                                           RenderOptions.BitmapInterpolationMode="HighQuality"
+                                                           p:PokedexImage.Source="{Binding}"/>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0"
+                                                    IsVisible="{Binding IsOwned}">
+                                            <StackPanel Margin="0,0,16,0">
+                                                <TextBlock Text="Height" FontSize="10" Foreground="{StaticResource BrushSubtext}" HorizontalAlignment="Center"/>
+                                                <TextBlock Text="{Binding $parent[Window].((vm:PokedexViewModel)DataContext).HeightText}"
+                                                           FontSize="13" Foreground="{StaticResource BrushText}" HorizontalAlignment="Center"/>
+                                            </StackPanel>
+                                            <StackPanel>
+                                                <TextBlock Text="Weight" FontSize="10" Foreground="{StaticResource BrushSubtext}" HorizontalAlignment="Center"/>
+                                                <TextBlock Text="{Binding $parent[Window].((vm:PokedexViewModel)DataContext).WeightText}"
+                                                           FontSize="13" Foreground="{StaticResource BrushText}" HorizontalAlignment="Center"/>
+                                            </StackPanel>
+                                        </StackPanel>
+
+                                        <!-- ===== DESCRIPTION (cadre avec onglets par génération) ===== -->
+                                        <Border Margin="0,16,0,0" BorderBrush="{StaticResource BrushAccent}" BorderThickness="1.5"
+                                                CornerRadius="6" Padding="12"
+                                                IsVisible="{Binding IsOwned}">
+                                            <StackPanel>
+                                                <ItemsControl ItemsSource="{Binding Entry.Descriptions}" Margin="0,0,0,8">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <WrapPanel Orientation="Horizontal"/>
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="models:PokedexFlavorText">
+                                                            <Button Theme="{StaticResource BareButtonStyle}" Margin="0,0,4,4"
+                                                                    Command="{Binding $parent[ItemsControl].((vm:PokedexEntryViewModel)DataContext).SelectDescriptionCommand}"
+                                                                    CommandParameter="{Binding}">
+                                                                <Panel>
+                                                                    <Border CornerRadius="4" Background="{StaticResource BrushAccent}">
+                                                                        <Border.IsVisible>
+                                                                            <MultiBinding Converter="{StaticResource EqualsConverter}">
+                                                                                <Binding Path="."/>
+                                                                                <Binding Path="$parent[ItemsControl].((vm:PokedexEntryViewModel)DataContext).SelectedDescription"/>
+                                                                            </MultiBinding>
+                                                                        </Border.IsVisible>
+                                                                    </Border>
+                                                                    <Border Padding="8,3" CornerRadius="4" BorderThickness="1"
+                                                                            BorderBrush="{StaticResource BrushSubtext}">
+                                                                        <TextBlock Text="{Binding Generation}" FontSize="10" FontWeight="SemiBold"
+                                                                                   Foreground="{StaticResource BrushText}"/>
+                                                                    </Border>
+                                                                </Panel>
+                                                            </Button>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                                <TextBlock Text="{Binding SelectedDescription.Text}" Foreground="{StaticResource BrushText}"
+                                                           FontSize="12" TextWrapping="Wrap" LineHeight="18"/>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- ===== ABILITIES ===== -->
+                                        <TextBlock Text="Abilities" FontSize="13" FontWeight="Bold"
+                                                   Foreground="{StaticResource BrushText}" Margin="0,18,0,6"
+                                                   IsVisible="{Binding IsOwned}"/>
+                                        <ItemsControl ItemsSource="{Binding Entry.Abilities}" IsVisible="{Binding IsOwned}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="models:PokedexAbility">
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                        <TextBlock Text="{Binding Name}" FontSize="12" Foreground="{StaticResource BrushText}"/>
+                                                        <TextBlock Text=" (Hidden)" FontSize="11" FontStyle="Italic"
+                                                                   Foreground="{StaticResource BrushSubtext}"
+                                                                   IsVisible="{Binding IsHidden}"/>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <!-- ===== BASE STATS (façon Bulbapedia : barre + plage min/max Lv.100) ===== -->
+                                        <TextBlock Text="Base Stats" FontSize="13" FontWeight="Bold"
+                                                   Foreground="{StaticResource BrushText}" Margin="0,18,0,6"
+                                                   IsVisible="{Binding IsOwned}"/>
+                                        <ItemsControl ItemsSource="{Binding StatRows}" IsVisible="{Binding IsOwned}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:PokedexStatRow">
+                                                    <Grid Margin="0,2" ColumnDefinitions="54,30,184,*">
+                                                        <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="11"
+                                                                   Foreground="{StaticResource BrushSubtext}" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" FontWeight="SemiBold"
+                                                                   Foreground="{StaticResource BrushText}" VerticalAlignment="Center"
+                                                                   HorizontalAlignment="Right" Margin="0,0,6,0"/>
+                                                        <Border Grid.Column="2" Height="10" CornerRadius="3"
+                                                                HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                                Width="{Binding BarWidth}"
+                                                                Background="{Binding ColorHex, Converter={StaticResource HexToBrush}}"
+                                                                IsVisible="{Binding ShowBar}"/>
+                                                        <TextBlock Grid.Column="3" FontSize="10" Foreground="{StaticResource BrushSubtext}"
+                                                                   VerticalAlignment="Center" Margin="8,0,0,0"
+                                                                   IsVisible="{Binding ShowBar}">
+                                                            <Run Text="{Binding Min100}"/><Run Text=" – "/><Run Text="{Binding Max100}"/>
+                                                        </TextBlock>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <!-- ===== ÉVOLUTION ===== -->
+                                        <TextBlock Text="Evolution" FontSize="13" FontWeight="Bold"
+                                                   Foreground="{StaticResource BrushText}" Margin="0,18,0,8"
+                                                   IsVisible="{Binding ShowEvolutionSection}"/>
+                                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                                                      IsVisible="{Binding ShowEvolutionSection}">
+                                            <ContentControl Content="{Binding Entry.EvolutionChain}"/>
+                                        </ScrollViewer>
+
+                                        <!-- ===== AUTRES FORMES (Méga/régionales/Gigamax...) ===== -->
+                                        <TextBlock Text="Other Forms" FontSize="13" FontWeight="Bold"
+                                                   Foreground="{StaticResource BrushText}" Margin="0,18,0,6"
+                                                   IsVisible="{Binding ShowFormsSection}"/>
+                                        <ItemsControl ItemsSource="{Binding Entry.Forms}" IsVisible="{Binding ShowFormsSection}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel Orientation="Horizontal"/>
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="models:PokedexForm">
+                                                    <Button Theme="{StaticResource BareButtonStyle}" Width="80" Margin="0,0,6,10"
+                                                            VerticalAlignment="Top"
+                                                            Command="{Binding $parent[Window].((vm:PokedexViewModel)DataContext).OpenFormCommand}"
+                                                            CommandParameter="{Binding}">
+                                                        <StackPanel>
+                                                            <Image Width="56" Height="56" HorizontalAlignment="Center"
+                                                                   RenderOptions.BitmapInterpolationMode="HighQuality"
+                                                                   p:PokedexImage.Source="{Binding SpriteUrl}"/>
+                                                            <TextBlock Text="{Binding Name}" FontSize="9" Foreground="{StaticResource BrushSubtext}"
+                                                                       TextWrapping="Wrap" TextAlignment="Center"/>
+                                                        </StackPanel>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <!-- ===== SPRITES DE JEU PAR GÉNÉRATION (façon Bulbapedia) ===== -->
+                                        <Grid Margin="0,18,0,6" ColumnDefinitions="*,Auto" IsVisible="{Binding ShowGenSpritesSection}">
+                                            <TextBlock Text="Game Sprites" FontSize="13" FontWeight="Bold"
+                                                       Foreground="{StaticResource BrushText}" VerticalAlignment="Center"/>
+                                            <CheckBox Grid.Column="1" Content="Animate sprites (GIF)" FontSize="11"
+                                                      Foreground="{StaticResource BrushSubtext}"
+                                                      IsChecked="{Binding $parent[Window].((vm:PokedexViewModel)DataContext).AnimatedSpritesEnabled}"/>
+                                        </Grid>
+                                        <Border BorderBrush="{StaticResource BrushAccent}" BorderThickness="1.5" CornerRadius="6" Padding="12"
+                                                IsVisible="{Binding ShowGenSpritesSection}">
+                                            <StackPanel>
+                                                <ItemsControl ItemsSource="{Binding GenerationSpriteTabs}" Margin="0,0,0,10">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <WrapPanel Orientation="Horizontal"/>
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="vm:PokedexGenSpriteTab">
+                                                            <Button Theme="{StaticResource BareButtonStyle}" Margin="0,0,4,4"
+                                                                    Command="{Binding $parent[ItemsControl].((vm:PokedexEntryViewModel)DataContext).SelectGenSpritesCommand}"
+                                                                    CommandParameter="{Binding}">
+                                                                <Panel>
+                                                                    <Border CornerRadius="4" Background="{StaticResource BrushAccent}">
+                                                                        <Border.IsVisible>
+                                                                            <MultiBinding Converter="{StaticResource EqualsConverter}">
+                                                                                <Binding Path="."/>
+                                                                                <Binding Path="$parent[ItemsControl].((vm:PokedexEntryViewModel)DataContext).SelectedGenSprites"/>
+                                                                            </MultiBinding>
+                                                                        </Border.IsVisible>
+                                                                    </Border>
+                                                                    <Border Padding="8,3" CornerRadius="4" BorderThickness="1"
+                                                                            BorderBrush="{StaticResource BrushSubtext}">
+                                                                        <TextBlock Text="{Binding Label}" FontSize="10" FontWeight="SemiBold"
+                                                                                   Foreground="{StaticResource BrushText}"/>
+                                                                    </Border>
+                                                                </Panel>
+                                                            </Button>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+
+                                                <ContentControl Content="{Binding SelectedGenSprites}">
+                                                    <ContentControl.ContentTemplate>
+                                                        <DataTemplate x:DataType="vm:PokedexGenSpriteTab">
+                                                            <UniformGrid Columns="2">
+                                                                <StackPanel Margin="4" IsVisible="{Binding HasFront}">
+                                                                    <Image Height="72" RenderOptions.BitmapInterpolationMode="HighQuality"
+                                                                           p:PokedexImage.Source="{Binding Front}"
+                                                                           p:PokedexImage.AnimatedSource="{Binding AnimatedFront}"
+                                                                           p:PokedexImage.IsAnimationEnabled="{Binding $parent[Window].((vm:PokedexViewModel)DataContext).AnimatedSpritesEnabled}"/>
+                                                                    <TextBlock Text="Front" FontSize="10" Foreground="{StaticResource BrushSubtext}"
+                                                                               HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                                                                </StackPanel>
+                                                                <StackPanel Margin="4" IsVisible="{Binding HasBack}">
+                                                                    <Image Height="72" RenderOptions.BitmapInterpolationMode="HighQuality"
+                                                                           p:PokedexImage.Source="{Binding Back}"
+                                                                           p:PokedexImage.AnimatedSource="{Binding AnimatedBack}"
+                                                                           p:PokedexImage.IsAnimationEnabled="{Binding $parent[Window].((vm:PokedexViewModel)DataContext).AnimatedSpritesEnabled}"/>
+                                                                    <TextBlock Text="Back" FontSize="10" Foreground="{StaticResource BrushSubtext}"
+                                                                               HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                                                                </StackPanel>
+                                                                <StackPanel Margin="4" IsVisible="{Binding HasFrontShiny}">
+                                                                    <Image Height="72" RenderOptions.BitmapInterpolationMode="HighQuality"
+                                                                           p:PokedexImage.Source="{Binding FrontShiny}"
+                                                                           p:PokedexImage.AnimatedSource="{Binding AnimatedFrontShiny}"
+                                                                           p:PokedexImage.IsAnimationEnabled="{Binding $parent[Window].((vm:PokedexViewModel)DataContext).AnimatedSpritesEnabled}"/>
+                                                                    <TextBlock Text="Shiny Front" FontSize="10" Foreground="{StaticResource BrushSubtext}"
+                                                                               HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                                                                </StackPanel>
+                                                                <StackPanel Margin="4" IsVisible="{Binding HasBackShiny}">
+                                                                    <Image Height="72" RenderOptions.BitmapInterpolationMode="HighQuality"
+                                                                           p:PokedexImage.Source="{Binding BackShiny}"
+                                                                           p:PokedexImage.AnimatedSource="{Binding AnimatedBackShiny}"
+                                                                           p:PokedexImage.IsAnimationEnabled="{Binding $parent[Window].((vm:PokedexViewModel)DataContext).AnimatedSpritesEnabled}"/>
+                                                                    <TextBlock Text="Shiny Back" FontSize="10" Foreground="{StaticResource BrushSubtext}"
+                                                                               HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                                                                </StackPanel>
+                                                            </UniformGrid>
+                                                        </DataTemplate>
+                                                    </ContentControl.ContentTemplate>
+                                                </ContentControl>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <TextBlock Text="Own a card of this Pokémon to reveal its Pokédex entry."
+                                                   Foreground="{StaticResource BrushSubtext}" FontSize="12"
+                                                   TextWrapping="Wrap" TextAlignment="Center" Margin="0,16,0,0"
+                                                   IsVisible="{Binding IsUnowned}"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </Panel>
+        </Border>
+    </Grid>
+</Window>

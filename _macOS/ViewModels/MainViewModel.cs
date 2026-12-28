@@ -2214,6 +2214,8 @@ public partial class MainViewModel : ObservableObject
             if (geetaNames.Any(n => card.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))
                 if (await OwnsAtLeastOneOfEachAsync(geetaNames))
                     await AchievementService.CheckAsync("geeta_team", _db);
+
+            await CheckPokedexAchievementsAsync();
         }
         if (set.IsComplete)
         {
@@ -2391,6 +2393,36 @@ public partial class MainViewModel : ObservableObject
         return true;
     }
 
+    // Bornes de numéro national par génération, dupliquées de PokedexViewModel.GenerationRanges —
+    // volontairement un tableau explicite plutôt qu'une itération du Dictionary (dont l'ordre
+    // d'énumération n'est pas garanti) pour associer chaque plage à son id d'achievement sans
+    // ambiguïté.
+    private static readonly (string Id, int Min, int Max)[] PokedexGenerationAchievements =
+    [
+        ("dex_1", 1, 151), ("dex_2", 152, 251), ("dex_3", 252, 386), ("dex_4", 387, 493),
+        ("dex_5", 494, 649), ("dex_6", 650, 721), ("dex_7", 722, 809), ("dex_8", 810, 905),
+        ("dex_9", 906, 1025),
+    ];
+
+    // Un succès par génération (possession d'au moins une carte de chaque espèce de la plage) + un
+    // succès pour le Pokédex national complet — vérifié à chaque changement de quantité (pas
+    // seulement depuis la fenêtre Pokédex : la possession peut suffire sans jamais l'avoir ouverte).
+    private async Task CheckPokedexAchievementsAsync()
+    {
+        var allEntries = PokedexDataService.LoadAll();
+        var counts = await PokedexDataService.GetOwnedCountsAsync(_db);
+
+        foreach (var (id, min, max) in PokedexGenerationAchievements)
+        {
+            var generationEntries = allEntries.Where(e => e.Number >= min && e.Number <= max).ToList();
+            if (generationEntries.Count > 0 && generationEntries.All(e => counts.GetValueOrDefault(e.Number) > 0))
+                await AchievementService.CheckAsync(id, _db);
+        }
+
+        if (allEntries.Count > 0 && allEntries.All(e => counts.GetValueOrDefault(e.Number) > 0))
+            await AchievementService.CheckAsync("dex_complete", _db);
+    }
+
     private Views.SettingsWindow? _settingsWindow;
 
     [RelayCommand]
@@ -2405,6 +2437,21 @@ public partial class MainViewModel : ObservableObject
         _settingsWindow = new Views.SettingsWindow { DataContext = this };
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.Show();
+    }
+
+    private Views.PokedexWindow? _pokedexWindow;
+
+    [RelayCommand]
+    private void ToggleDex()
+    {
+        if (_pokedexWindow is not null)
+        {
+            _pokedexWindow.Close();
+            return;
+        }
+        _pokedexWindow = new Views.PokedexWindow(new PokedexViewModel(_db, _imageCache, _settings));
+        _pokedexWindow.Closed += (_, _) => _pokedexWindow = null;
+        _pokedexWindow.Show();
     }
 
     [ObservableProperty] private CollectionStatsViewModel? _stats;
