@@ -102,7 +102,7 @@ public class CollectionSyncService
     {
         var snapshot = new CollectionSnapshot(
             OwnedCards: (await _db.OwnedCards.ToListAsync())
-                .Select(o => new SyncOwnedCard(o.CardId, o.SetId, o.Quantity, o.OwnedAt, o.IsHolo)).ToList(),
+                .Select(o => new SyncOwnedCard(o.CardId, o.SetId, o.Quantity, o.OwnedAt, o.IsHolo, o.Is1stEdition)).ToList(),
             WantedCards: (await _db.WantedCards.ToListAsync())
                 .Select(w => new SyncSimpleCard(w.CardId, w.SetId)).ToList(),
             ExcludedCards: (await _db.ExcludedCards.ToListAsync())
@@ -118,7 +118,7 @@ public class CollectionSyncService
                 .Select(l => new SyncOwnedCardLanguage(l.CardId, l.SetId, l.Language, l.Quantity)).ToList(),
             TrackedLanguages: _settings.TrackedLanguages,
             OwnedJpCards: (await _db.OwnedJpCards.ToListAsync())
-                .Select(o => new SyncOwnedCard(o.CardId, o.SetId, o.Quantity, o.OwnedAt, o.IsHolo)).ToList(),
+                .Select(o => new SyncOwnedCard(o.CardId, o.SetId, o.Quantity, o.OwnedAt, o.IsHolo, o.Is1stEdition)).ToList(),
             WantedJpCards: (await _db.WantedJpCards.ToListAsync())
                 .Select(w => new SyncSimpleCard(w.CardId, w.SetId)).ToList(),
             ExcludedJpCards: (await _db.ExcludedJpCards.ToListAsync())
@@ -157,7 +157,7 @@ public class CollectionSyncService
 
         if (snapshot.OwnedCards?.Count > 0)
             _db.OwnedCards.AddRange(snapshot.OwnedCards.Select(o =>
-                new OwnedCard { CardId = o.CardId, SetId = o.SetId, Quantity = o.Quantity, OwnedAt = o.OwnedAt, IsHolo = o.IsHolo }));
+                new OwnedCard { CardId = o.CardId, SetId = o.SetId, Quantity = o.Quantity, OwnedAt = o.OwnedAt, IsHolo = o.IsHolo, Is1stEdition = o.Is1stEdition }));
         if (snapshot.WantedCards?.Count > 0)
             _db.WantedCards.AddRange(snapshot.WantedCards.Select(w =>
                 new WantedCard { CardId = w.CardId, SetId = w.SetId }));
@@ -178,7 +178,7 @@ public class CollectionSyncService
                 new OwnedCardLanguage { CardId = l.CardId, SetId = l.SetId, Language = l.Language, Quantity = l.Quantity }));
         if (snapshot.OwnedJpCards?.Count > 0)
             _db.OwnedJpCards.AddRange(snapshot.OwnedJpCards.Select(o =>
-                new OwnedJpCard { CardId = o.CardId, SetId = o.SetId, Quantity = o.Quantity, OwnedAt = o.OwnedAt, IsHolo = o.IsHolo }));
+                new OwnedJpCard { CardId = o.CardId, SetId = o.SetId, Quantity = o.Quantity, OwnedAt = o.OwnedAt, IsHolo = o.IsHolo, Is1stEdition = o.Is1stEdition }));
         if (snapshot.WantedJpCards?.Count > 0)
             _db.WantedJpCards.AddRange(snapshot.WantedJpCards.Select(w =>
                 new WantedJpCard { CardId = w.CardId, SetId = w.SetId }));
@@ -225,7 +225,7 @@ public record CollectionSnapshot(
     List<SyncSimpleCard>? ExcludedJpCards = null,
     List<SyncCardTag>? CardJpTags = null);
 
-public record SyncOwnedCard(string CardId, string SetId, int Quantity, DateTime OwnedAt, bool IsHolo = false);
+public record SyncOwnedCard(string CardId, string SetId, int Quantity, DateTime OwnedAt, bool IsHolo = false, bool Is1stEdition = false);
 public record SyncSimpleCard(string CardId, string SetId);
 public record SyncTag(int Id, string Name, string Color);
 public record SyncCardTag(string CardId, int TagId);
