@@ -252,14 +252,27 @@
                                     </Popup>
                                 </Grid>
 
-                                <!-- Holo : n'a de sens que pour une carte possédée -->
-                                <CheckBox Margin="0,4,0,0"
-                                          IsChecked="{Binding IsHolo}"
-                                          Visibility="{Binding IsOwned, Converter={StaticResource BoolToVis}}"
-                                          Foreground="{StaticResource BrushText}"
-                                          FontSize="11"
-                                          Content="Holo"
-                                          Cursor="Hand"/>
+                                <!-- Holo + 1st Edition : n'ont de sens que pour une carte possédée, sur
+                                     la même ligne (retour utilisateur du 2027-01-01). 1st Edition en
+                                     plus masqué entièrement (pas juste décoché/désactivé) pour les
+                                     sets hors de la plage Wizards/neo JP — voir
+                                     CardViewModel.SupportsFirstEdition. -->
+                                <StackPanel Orientation="Horizontal"
+                                            Visibility="{Binding IsOwned, Converter={StaticResource BoolToVis}}">
+                                    <CheckBox Margin="0,4,0,0"
+                                              IsChecked="{Binding IsHolo}"
+                                              Foreground="{StaticResource BrushText}"
+                                              FontSize="11"
+                                              Content="Holo"
+                                              Cursor="Hand"/>
+                                    <CheckBox Margin="10,4,0,0"
+                                              IsChecked="{Binding Is1stEdition}"
+                                              Visibility="{Binding SupportsFirstEdition, Converter={StaticResource BoolToVis}}"
+                                              Foreground="{StaticResource BrushText}"
+                                              FontSize="11"
+                                              Content="1st Edition"
+                                              Cursor="Hand"/>
+                                </StackPanel>
 
                                 <!-- Tag selector -->
                                 <ComboBox ItemsSource="{Binding DataContext.TagsWithNone, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -1265,6 +1278,12 @@
                                 <Run Text="Of those,"/>
                                 <Run Text="{Binding TotalHoloCards, Mode=OneWay}" FontWeight="Bold" Foreground="#ffd700"/>
                                 <Run Text="are holo."/>
+                            </TextBlock>
+
+                            <TextBlock FontSize="12" Foreground="#e0e0e0" Margin="0,0,0,6" TextWrapping="Wrap">
+                                <Run Text="And"/>
+                                <Run Text="{Binding TotalFirstEditionCards, Mode=OneWay}" FontWeight="Bold" Foreground="#ffd700"/>
+                                <Run Text="are 1st Edition."/>
                             </TextBlock>
 
                             <TextBlock FontSize="12" Foreground="#e0e0e0" Margin="0,0,0,6" TextWrapping="Wrap">

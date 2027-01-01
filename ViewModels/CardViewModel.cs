@@ -37,6 +37,13 @@ public partial class CardViewModel : ObservableObject
     [ObservableProperty] private bool _isWanted;
     [ObservableProperty] private bool _isExcluded;
     [ObservableProperty] private bool _isHolo;
+    [ObservableProperty] private bool _is1stEdition;
+
+    // Le tampon "1st Edition" n'existe que sur les tirages Wizards (Base à Neo Destiny inclus,
+    // voir MainViewModel.BuildCardViewModels) — figé à la construction de la carte, jamais
+    // recalculé ensuite (un set ne change pas d'ère). La case correspondante dans MainWindow.xaml
+    // est masquée entièrement (pas juste décochée/désactivée) pour les sets hors de cette plage.
+    public bool SupportsFirstEdition { get; }
 
     // Surlignage temporaire après navigation depuis la recherche globale (voir
     // MainViewModel.OpenSearchResultAsync / ScrollToCardRequested) — remis à false par le
@@ -181,7 +188,7 @@ public partial class CardViewModel : ObservableObject
         string imageUrl, string? imageLargeUrl, string? rarity, int quantity, bool isWanted, bool isExcluded,
         ImageCacheService imageCache, string? supertype = null, string? subtypes = null,
         IReadOnlyList<string>? trackedLanguages = null, Dictionary<string, int>? languageQuantities = null,
-        bool isHolo = false, bool isJapanese = false)
+        bool isHolo = false, bool isJapanese = false, bool supportsFirstEdition = false, bool is1stEdition = false)
     {
         CardId = cardId;
         Name = name;
@@ -197,6 +204,8 @@ public partial class CardViewModel : ObservableObject
         _isWanted = isWanted;
         _isExcluded = isExcluded;
         _isHolo = isHolo;
+        _is1stEdition = is1stEdition;
+        SupportsFirstEdition = supportsFirstEdition;
         _imageCache = imageCache;
         IsJapanese = isJapanese;
 

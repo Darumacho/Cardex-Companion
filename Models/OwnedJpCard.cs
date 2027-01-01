@@ -12,5 +12,6 @@ public class OwnedJpCard
     public string SetId { get; set; } = "";
     public int Quantity { get; set; } = 1;
     public bool IsHolo { get; set; } = false;
+    public bool Is1stEdition { get; set; } = false;
     public DateTime OwnedAt { get; set; } = DateTime.UtcNow;
 }

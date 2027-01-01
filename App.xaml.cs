@@ -27,6 +27,8 @@ public partial class App : Application
         catch { }
         try { await db.Database.ExecuteSqlRawAsync("ALTER TABLE OwnedCards ADD COLUMN IsHolo INTEGER NOT NULL DEFAULT 0"); }
         catch { }
+        try { await db.Database.ExecuteSqlRawAsync("ALTER TABLE OwnedCards ADD COLUMN Is1stEdition INTEGER NOT NULL DEFAULT 0"); }
+        catch { }
         try { await db.Database.ExecuteSqlRawAsync(@"
             CREATE TABLE IF NOT EXISTS CachedSets (
                 SetId TEXT PRIMARY KEY NOT NULL, Name TEXT NOT NULL DEFAULT '',
@@ -144,6 +146,11 @@ public partial class App : Application
                 CardId TEXT PRIMARY KEY NOT NULL, SetId TEXT NOT NULL DEFAULT '',
                 Quantity INTEGER NOT NULL DEFAULT 1, IsHolo INTEGER NOT NULL DEFAULT 0,
                 OwnedAt TEXT NOT NULL DEFAULT '')"); }
+        catch { }
+        // Is1stEdition ajouté après coup (1st Edition jusqu'à "Darkness, and to Light" inclus côté
+        // catalogue japonais, voir BuildCardViewModels) — ALTER TABLE nécessaire pour les bases où
+        // OwnedJpCards existe déjà, même motif que les autres colonnes ajoutées après coup.
+        try { await db.Database.ExecuteSqlRawAsync("ALTER TABLE OwnedJpCards ADD COLUMN Is1stEdition INTEGER NOT NULL DEFAULT 0"); }
         catch { }
         try { await db.Database.ExecuteSqlRawAsync(@"
             CREATE TABLE IF NOT EXISTS WantedJpCards (

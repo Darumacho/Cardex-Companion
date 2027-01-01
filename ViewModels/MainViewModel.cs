@@ -290,7 +290,16 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand] private void ToggleMyCollectionSection() => IsMyCollectionSectionExpanded = !IsMyCollectionSectionExpanded;
     [RelayCommand] private void ToggleDuplicatesSection()   => IsDuplicatesSectionExpanded   = !IsDuplicatesSectionExpanded;
     [RelayCommand] private void ToggleWantedSection()       => IsWantedSectionExpanded       = !IsWantedSectionExpanded;
-    [RelayCommand] private void ToggleStatsSection()        => IsStatsSectionExpanded        = !IsStatsSectionExpanded;
+    // Async (contrairement aux autres sections ci-dessus) : contrairement à l'ouverture de Settings
+    // (ToggleSettingsAsync), déplier ce panneau dans la fenêtre principale n'a jamais déclenché de
+    // recalcul — les compteurs (Holo/1st Edition notamment) restaient figés sur l'instantané du
+    // démarrage tant que Settings n'avait jamais été ouvert (retour utilisateur du 2027-01-01).
+    [RelayCommand]
+    private async Task ToggleStatsSectionAsync()
+    {
+        IsStatsSectionExpanded = !IsStatsSectionExpanded;
+        if (IsStatsSectionExpanded) await RefreshStatsAsync();
+    }
 
     partial void OnIsFavoritesSectionExpandedChanged(bool value)
     {
@@ -1294,6 +1303,7 @@ public partial class MainViewModel : ObservableObject
         {
             Dictionary<string, int> ownedMap;
             HashSet<string> holoIds;
+            HashSet<string> firstEditionIds;
             Dictionary<string, Dictionary<string, int>> langMap;
             HashSet<string> wantedIds;
             HashSet<string> excludedIds;
@@ -1306,6 +1316,7 @@ public partial class MainViewModel : ObservableObject
                 var jpOwnedRows = await _db.OwnedJpCards.Where(o => o.SetId == set.SetId).ToListAsync();
                 ownedMap = jpOwnedRows.ToDictionary(o => o.CardId, o => o.Quantity);
                 holoIds = jpOwnedRows.Where(o => o.IsHolo).Select(o => o.CardId).ToHashSet();
+                firstEditionIds = jpOwnedRows.Where(o => o.Is1stEdition).Select(o => o.CardId).ToHashSet();
                 langMap = new();
                 wantedIds = (await _db.WantedJpCards.Where(w => w.SetId == set.SetId)
                     .Select(w => w.CardId).ToListAsync()).ToHashSet();
@@ -1319,6 +1330,7 @@ public partial class MainViewModel : ObservableObject
                     .ToListAsync();
                 ownedMap = ownedRows.ToDictionary(o => o.CardId, o => o.Quantity);
                 holoIds = ownedRows.Where(o => o.IsHolo).Select(o => o.CardId).ToHashSet();
+                firstEditionIds = ownedRows.Where(o => o.Is1stEdition).Select(o => o.CardId).ToHashSet();
 
                 langMap = await BuildLanguageMapAsync(set.SetId, ownedMap);
 
@@ -1354,7 +1366,7 @@ public partial class MainViewModel : ObservableObject
 
                 BuildCardViewModels(cachedCards.Select(c =>
                     new CardData(c.CardId, c.Name, c.Number, c.SetId, c.ImageSmall, c.ImageLarge, c.Rarity, c.CmLow, c.TcgLow, c.PricesUpdatedAt, c.CmUrl, c.TcgUrl, c.Supertype, c.Subtypes)),
-                    ownedMap, wantedIds, excludedIds, set, langMap, cardTagMap, holoIds);
+                    ownedMap, wantedIds, excludedIds, set, langMap, cardTagMap, holoIds, firstEditionIds: firstEditionIds);
                 StatusText = $"{set.Name} — {set.CompletionText}";
                 _ = RefreshPricesIfNeededAsync(set);
             }
@@ -1376,7 +1388,7 @@ public partial class MainViewModel : ObservableObject
             {
                 try
                 {
-                    await LoadJpCardsAsync(set, ownedMap, wantedIds, excludedIds, langMap, holoIds);
+                    await LoadJpCardsAsync(set, ownedMap, wantedIds, excludedIds, langMap, holoIds, firstEditionIds);
                 }
                 catch (Exception ex)
                 {
@@ -1424,7 +1436,7 @@ public partial class MainViewModel : ObservableObject
                             c.Cardmarket?.Prices?.LowPrice, ExtractTcgLow(c), now,
                             c.Cardmarket?.Url, c.Tcgplayer?.Url, c.Supertype,
                             c.Subtypes is { Count: > 0 } ? string.Join(", ", c.Subtypes) : null)),
-                        ownedMap, wantedIds, excludedIds, set, langMap, holoIds: holoIds);
+                        ownedMap, wantedIds, excludedIds, set, langMap, holoIds: holoIds, firstEditionIds: firstEditionIds);
                     StatusText = incomplete
                         ? $"{set.Name} — only {apiCards.Count}/{set.Total} cards returned by the API, try refreshing again"
                         : $"{set.Name} — {set.CompletionText}";
@@ -1508,7 +1520,7 @@ public partial class MainViewModel : ObservableObject
     // que les write-through (OnCardQuantityChangedAsync et consorts) écrivent dans les bonnes tables.
     private async Task LoadJpCardsAsync(SetViewModel set, Dictionary<string, int> ownedMap,
         HashSet<string> wantedIds, HashSet<string> excludedIds, Dictionary<string, Dictionary<string, int>> langMap,
-        HashSet<string>? holoIds = null)
+        HashSet<string>? holoIds = null, HashSet<string>? firstEditionIds = null)
     {
         var cached = await _db.CachedJpCards.Where(c => c.SetId == set.SetId)
             .OrderBy(c => c.SortOrder).ToListAsync();
@@ -1563,7 +1575,8 @@ public partial class MainViewModel : ObservableObject
         BuildCardViewModels(cached.Select(c =>
             new CardData(c.CardId, ResolveJpName(c.Name, c.NameEn), c.Number, c.SetId,
                 c.ImageSmall ?? "", c.ImageLarge, c.Rarity, Supertype: c.Supertype)),
-            ownedMap, wantedIds, excludedIds, set, langMap, cardTagMap, holoIds, isJapanese: true);
+            ownedMap, wantedIds, excludedIds, set, langMap, cardTagMap, holoIds, isJapanese: true,
+            firstEditionIds: firstEditionIds);
 
         StatusText = $"{set.Name} — {cached.Count} cards";
     }
@@ -1625,11 +1638,21 @@ public partial class MainViewModel : ObservableObject
     private void BuildCardViewModels(IEnumerable<CardData> cards, Dictionary<string, int> ownedMap,
         HashSet<string> wantedIds, HashSet<string> excludedIds, SetViewModel set,
         Dictionary<string, Dictionary<string, int>> langMap,
-        Dictionary<string, int>? cardTagMap = null, HashSet<string>? holoIds = null, bool isJapanese = false)
+        Dictionary<string, int>? cardTagMap = null, HashSet<string>? holoIds = null, bool isJapanese = false,
+        HashSet<string>? firstEditionIds = null)
     {
         var deckMap = IsDeckBuilderTabActive
             ? DeckBuilder.DeckEntries.GroupBy(e => e.CardId).ToDictionary(g => g.Key, g => g.Sum(e => e.Quantity))
             : null;
+
+        // Le tampon "1st Edition" n'a existé que sur les tirages Wizards, de Base Set à Neo Destiny
+        // inclus côté EN (voir SeedData/sets.json : Expedition Base Set, premier set de l'ère
+        // suivante E-Card, n'en a jamais eu) — et côté JP, de l'Expansion Pack original jusqu'à
+        // "Darkness, and to Light" inclus (séries "ポケットモンスターカードゲーム" et
+        // "ポケモンカード★neo" dans CachedJpSets, confirmé par releaseDate : le set suivant, "P
+        // Promotional"/e-Series, n'en a plus — retour utilisateur du 2027-01-01).
+        var supportsFirstEdition = set.Series is "Base" or "Gym" or "Neo"
+            or "ポケットモンスターカードゲーム" or "ポケモンカード★neo";
 
         // Pas de suivi multi-langue pour les cartes japonaises : ce sont déjà des impressions
         // japonaises, pas des variantes "même carte imprimée dans une autre langue" (concept propre
@@ -1650,7 +1673,8 @@ public partial class MainViewModel : ObservableObject
                 excludedIds.Contains(card.Id),
                 _imageCache, card.Supertype, card.Subtypes,
                 trackedLanguages, langMap.GetValueOrDefault(card.Id),
-                holoIds?.Contains(card.Id) ?? false, isJapanese)
+                holoIds?.Contains(card.Id) ?? false, isJapanese,
+                supportsFirstEdition, firstEditionIds?.Contains(card.Id) ?? false)
             {
                 CmLow = card.CmLow,
                 TcgLow = card.TcgLow,
@@ -1678,6 +1702,8 @@ public partial class MainViewModel : ObservableObject
                     await OnCardExcludedChangedAsync(vm, set);
                 else if (e.PropertyName == nameof(CardViewModel.IsHolo))
                     await OnCardHoloChangedAsync(vm);
+                else if (e.PropertyName == nameof(CardViewModel.Is1stEdition))
+                    await OnCardFirstEditionChangedAsync(vm);
             };
             vm.OnTagChanged = OnCardTagChangedAsync;
 
@@ -1756,6 +1782,31 @@ public partial class MainViewModel : ObservableObject
             var entry = await _db.OwnedCards.FindAsync(card.CardId);
             if (entry is null) return;
             entry.IsHolo = card.IsHolo;
+            await _db.SaveChangesAsync();
+        }
+        finally
+        {
+            _cardWriteLock.Release();
+        }
+    }
+
+    private async Task OnCardFirstEditionChangedAsync(CardViewModel card)
+    {
+        await _cardWriteLock.WaitAsync();
+        try
+        {
+            if (card.IsJapanese)
+            {
+                var jpEntry = await _db.OwnedJpCards.FindAsync(card.CardId);
+                if (jpEntry is null) return;
+                jpEntry.Is1stEdition = card.Is1stEdition;
+                await _db.SaveChangesAsync();
+                return;
+            }
+
+            var entry = await _db.OwnedCards.FindAsync(card.CardId);
+            if (entry is null) return;
+            entry.Is1stEdition = card.Is1stEdition;
             await _db.SaveChangesAsync();
         }
         finally
@@ -2425,14 +2476,17 @@ public partial class MainViewModel : ObservableObject
     private Views.SettingsWindow? _settingsWindow;
 
     [RelayCommand]
-    private void ToggleSettings()
+    private async Task ToggleSettingsAsync()
     {
         if (_settingsWindow is not null)
         {
             _settingsWindow.Close();
             return;
         }
-        _ = RefreshStatsAsync();
+        // Attendu (pas fire-and-forget) : sinon la fenêtre s'affiche parfois avec les anciennes
+        // valeurs de Stats, la réassignation n'arrivant qu'après coup (retour utilisateur du
+        // 2027-01-01 : compteur Holo pas à jour à l'ouverture).
+        await RefreshStatsAsync();
         _settingsWindow = new Views.SettingsWindow { DataContext = this };
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.Show();
@@ -2472,11 +2526,12 @@ public partial class MainViewModel : ObservableObject
 
         var ownedRows = await _db.OwnedCards
             .Where(o => o.Quantity > 0)
-            .Join(_db.CachedCards, o => o.CardId, c => c.CardId, (o, c) => new { o.Quantity, o.IsHolo, c.Name, c.Rarity, c.Supertype })
+            .Join(_db.CachedCards, o => o.CardId, c => c.CardId, (o, c) => new { o.Quantity, o.IsHolo, o.Is1stEdition, c.Name, c.Rarity, c.Supertype })
             .ToListAsync();
 
         var totalOwned = ownedRows.Count;
         var totalHolo = ownedRows.Count(r => r.IsHolo);
+        var totalFirstEdition = ownedRows.Count(r => r.Is1stEdition);
 
         // Regroupe par nom d'espèce nettoyé des décorations TCG (voir CleanSpeciesName) : sans
         // ça, "Lugia", "Shining Lugia", "Lugia V", "Lugia VSTAR"... sont comptés séparément et
@@ -2526,21 +2581,33 @@ public partial class MainViewModel : ObservableObject
             return raw is not null ? CropTransparentPadding(raw) : null;
         }
 
-        ImageSource? topPokemonSprite = topPokemon is not null ? await FetchSpriteAsync(topPokemon.Name) : null;
-
-        // Mode "équipe" : les 6 premiers, avec le sprite du premier déjà récupéré ci-dessus pour
-        // éviter un fetch en double.
+        // Best-effort isolé du reste : une panne réseau/décodage sur le sprite PokeAPI (non garantie
+        // à 100% malgré les try/catch internes à FetchSpriteAsync/ImageCacheService) ne doit jamais
+        // empêcher la mise à jour des compteurs numériques ci-dessous (Holo/1st Edition notamment
+        // signalés comme "ne se mettent pas à jour" par l'utilisateur) — avant ce garde, une
+        // exception ici aurait silencieusement avorté toute la méthode avant l'assignation de Stats
+        // plus bas (appelée en fire-and-forget, donc sans remontée d'erreur visible).
+        ImageSource? topPokemonSprite = null;
         var topPokemonTeam = new List<PokemonTeamMember>();
-        foreach (var entry in topPokemonRanked.Take(6))
+        try
         {
-            var sprite = entry == topPokemon ? topPokemonSprite : await FetchSpriteAsync(entry.Name);
-            topPokemonTeam.Add(new PokemonTeamMember { Name = entry.Name, Count = entry.Count, Sprite = sprite });
+            topPokemonSprite = topPokemon is not null ? await FetchSpriteAsync(topPokemon.Name) : null;
+
+            // Mode "équipe" : les 6 premiers, avec le sprite du premier déjà récupéré ci-dessus pour
+            // éviter un fetch en double.
+            foreach (var entry in topPokemonRanked.Take(6))
+            {
+                var sprite = entry == topPokemon ? topPokemonSprite : await FetchSpriteAsync(entry.Name);
+                topPokemonTeam.Add(new PokemonTeamMember { Name = entry.Name, Count = entry.Count, Sprite = sprite });
+            }
         }
+        catch { /* best-effort — les sprites sont cosmétiques, pas les compteurs */ }
 
         Stats = new CollectionStatsViewModel
         {
             TotalOwnedCards = totalOwned,
             TotalHoloCards = totalHolo,
+            TotalFirstEditionCards = totalFirstEdition,
             TotalSets = allSets.Count,
             SetsBegun = setsBegun,
             SetsComplete = setsComplete,
