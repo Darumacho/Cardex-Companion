@@ -20,6 +20,8 @@ public static class StartupService
         catch { }
         try { await db.Database.ExecuteSqlRawAsync("ALTER TABLE OwnedCards ADD COLUMN IsHolo INTEGER NOT NULL DEFAULT 0"); }
         catch { }
+        try { await db.Database.ExecuteSqlRawAsync("ALTER TABLE OwnedCards ADD COLUMN Is1stEdition INTEGER NOT NULL DEFAULT 0"); }
+        catch { }
         try { await db.Database.ExecuteSqlRawAsync(@"
             CREATE TABLE IF NOT EXISTS CachedSets (
                 SetId TEXT PRIMARY KEY NOT NULL, Name TEXT NOT NULL DEFAULT '',
@@ -134,6 +136,10 @@ public static class StartupService
                 CardId TEXT PRIMARY KEY NOT NULL, SetId TEXT NOT NULL DEFAULT '',
                 Quantity INTEGER NOT NULL DEFAULT 1, IsHolo INTEGER NOT NULL DEFAULT 0,
                 OwnedAt TEXT NOT NULL DEFAULT '')"); }
+        catch { }
+        // Is1stEdition ajouté après coup — ALTER TABLE nécessaire pour les bases où OwnedJpCards
+        // existe déjà (même motif que les autres colonnes ajoutées après coup).
+        try { await db.Database.ExecuteSqlRawAsync("ALTER TABLE OwnedJpCards ADD COLUMN Is1stEdition INTEGER NOT NULL DEFAULT 0"); }
         catch { }
         try { await db.Database.ExecuteSqlRawAsync(@"
             CREATE TABLE IF NOT EXISTS WantedJpCards (
